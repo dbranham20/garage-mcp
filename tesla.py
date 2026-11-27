@@ -5,6 +5,7 @@ This module has no call to wake_up or to any command endpoint, on purpose.
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 import time
@@ -166,6 +167,8 @@ class TeslaClient:
     def snapshot(self, vehicle: dict, kind: str) -> dict:
         """Return {"data", "fetched_at", "source"}. source is live, cached, last_known or unavailable.
 
+        Asleep results also carry "retry_after_seconds": how long until Tesla will be asked again.
+
         A sleeping car is never woken. The "asleep" answer is cached briefly, because failed calls are billed.
         """
         vin = str(vehicle.get("vin", ""))
@@ -176,7 +179,9 @@ class TeslaClient:
         with self._lock:
             hit = self._cache.get(key)
             if hit and hit[0] > self.clock():
-                return {**hit[1], "source": "cached" if hit[1]["source"] == "live" else hit[1]["source"]}
+                if hit[1]["source"] == "live":
+                    return {**hit[1], "source": "cached"}
+                return {**hit[1], "retry_after_seconds": math.ceil(hit[0] - self.clock())}
             seconds = self.config.cache_seconds
             try:
                 data = self._get(f"/api/1/vehicles/{vin}/vehicle_data", {"endpoints": ENDPOINTS[kind]})
@@ -191,7 +196,9 @@ class TeslaClient:
                     else {"data": None, "fetched_at": None, "source": "unavailable"}
                 )
             self._cache[key] = (self.clock() + seconds, result)
-            return result
+            if result["source"] == "live":
+                return result
+            return {**result, "retry_after_seconds": seconds}
 
 
 def _error_code(response: Any) -> str:
