@@ -36,16 +36,18 @@ The default region is North America. Set `TESLA_API_BASE` for another region.
 |---|---|
 | `TESLA_CLIENT_ID` | from your Tesla app |
 | `TESLA_CLIENT_SECRET` | from your Tesla app |
-| `SETUP_SECRET` | a random string, used once to connect your Tesla account |
-| `MCP_SECRET` | a **different** random string, part of your connector URL |
+| `SETUP_SECRET` | a random string of 32+ characters, entered once when you first connect |
 | `TESLA_API_BASE` | only outside North America |
 | `TESLA_CACHE_SECONDS` | optional, default 300, minimum 60 |
 
-Generate each secret with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+Generate the secret with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
 ## 5. Connect
-1. Open `https://<your-domain>/auth/login`, enter your `SETUP_SECRET`, and sign in to Tesla.
-2. In Claude: Settings -> Connectors -> Add custom connector, URL `https://<your-domain>/<MCP_SECRET>/mcp`
+1. In Claude: Settings -> Connectors -> Add custom connector, URL `https://<your-domain>/mcp`
+2. Click Connect. Enter your `SETUP_SECRET` (first time only) and sign in to Tesla.
+
+The first Tesla account to connect owns the server. Later connections must sign in with that same account,
+so a stranger who finds your URL can't get in.
 
 ## Tools
 - `list_vehicles`
@@ -58,12 +60,13 @@ HTTP 500 count too. Readings are cached for 5 minutes, "the car is asleep" for 1
 for an hour. The cache is in memory, so it resets on redeploy. Railway hosting is billed separately.
 
 ## Security
-- **The connector URL is the only thing protecting your car's data, including its location.** Treat it like
-  a password. To rotate it, change `MCP_SECRET` and update the connector.
-- The app writes no access logs, but Railway's HTTP logs record request paths, so anyone with access to
-  your Railway project can see the secret.
-- Tesla tokens and the last readings are stored unencrypted on the volume, readable by the service only.
-- To disconnect, remove the app's access in your Tesla account and delete `tokens.json` and `snapshot-*.json`.
+- Claude connects with OAuth. Access tokens last an hour, refresh tokens rotate, and only their hashes are
+  stored. Only Claude's callback address and Claude Code's localhost callback can receive access.
+- Tesla tokens and the last readings (including location) are stored unencrypted on the volume, readable by
+  the service only. Anyone with access to your Railway project can read them and your variables.
+- To switch Tesla accounts, enter `SETUP_SECRET` on the connect page. This ends existing connections.
+- To disconnect everything, remove the app's access in your Tesla account and delete `tokens.json`,
+  `oauth.json`, `owner.json` and `snapshot-*.json`.
 
 ## Development
     pip install -r requirements.txt pytest httpx

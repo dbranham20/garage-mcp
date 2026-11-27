@@ -1,5 +1,4 @@
-"""Browser sign-in. Only someone with SETUP_SECRET can start it, and the callback must come back to
-the same browser with a fresh, single-use state value."""
+"""The two browser pages in the sign-in flow: /connect (consent) and /auth/callback (back from Tesla)."""
 
 from __future__ import annotations
 
@@ -7,17 +6,19 @@ import hmac
 import secrets
 import time
 from html import escape
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
+import oauth
 import tesla
 from config import Config
 
 AUTHORIZE_URL = "https://auth.tesla.com/oauth2/v3/authorize"
-COOKIE = "tesla_state"
+FORM_COOKIE = "connect_form"
+STATE_COOKIE = "tesla_state"
 STATE_SECONDS = 600
 HEADERS = {
     "Cache-Control": "no-store",
@@ -25,9 +26,6 @@ HEADERS = {
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
 }
-FORM = """<form method="post" action="/auth/login">
-<label>Setup secret <input type="password" name="setup_secret" required autocomplete="off"></label>
-<button type="submit">Continue to Tesla</button></form>"""
 
 
 def page(message: str, status: int = 200, extra: str = "") -> HTMLResponse:
@@ -43,25 +41,74 @@ def _same(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode(), b.encode())
 
 
-class SignIn:
-    def __init__(self, config: Config, client: tesla.TeslaClient, clock=time.time):
-        self.config, self.client, self.clock = config, client, clock
-        self.pending: dict[str, float] = {}
+def _cookie(response: Response, name: str, value: str, path: str) -> None:
+    response.set_cookie(name, value, max_age=STATE_SECONDS, path=path, secure=True, httponly=True, samesite="lax")
 
-    async def login(self, request: Request) -> Response:
+
+class SignIn:
+    def __init__(self, config: Config, client: tesla.TeslaClient, provider: oauth.Provider, clock=time.time):
+        self.config, self.client, self.provider, self.clock = config, client, provider, clock
+        self.states: dict[str, dict] = {}  # sign-ins currently over at Tesla
+
+    def _consent(self, request_id: str, waiting: dict, status: int = 200, error: str = "") -> Response:
+        target = urlsplit(str(waiting["params"].redirect_uri))
+        local = target.hostname in ("localhost", "127.0.0.1")
+        warning = (
+            "<p><strong>This sends access to a program on this computer.</strong> Continue only if you "
+            "just started connecting from Claude Code.</p>"
+            if local
+            else ""
+        )
+        field = '<p><label>Setup code <input type="password" name="setup_code" autocomplete="off"{}></label></p>'
+        if self.client.owner() is None:
+            code = field.format(" required") + "<p>The SETUP_SECRET from your server's variables. Asked only once.</p>"
+        else:
+            code = f"<details><summary>Switching to a different Tesla account?</summary>{field.format('')}</details>"
+        form_token = secrets.token_urlsafe(32)
+        extra = (
+            f"<p>Access will be sent to <strong>{escape(target.hostname or '')}</strong>. "
+            "Continue only if you just added this connector yourself.</p>"
+            f"{warning}<p style='color:#b00'>{escape(error)}</p>"
+            '<form method="post" action="/connect">'
+            f'<input type="hidden" name="request" value="{escape(request_id)}">'
+            f'<input type="hidden" name="form_token" value="{form_token}">'
+            f'{code}<button type="submit">Continue to Tesla</button></form>'
+        )
+        response = page(f"{waiting['client_name']} wants to read your Tesla's data.", status, extra)
+        _cookie(response, FORM_COOKIE, form_token, "/connect")
+        return response
+
+    async def connect(self, request: Request) -> Response:
         problems = self.config.sign_in_problems()
+        if self.client.owner() is None:
+            problems += self.config.setup_problems()
         if problems:
-            return page("Sign-in isn't configured yet: " + "; ".join(problems) + ".", 503)
+            return page("This server isn't configured yet: " + "; ".join(problems) + ".", 503)
         if request.method == "GET":
-            return page("Enter the SETUP_SECRET from your server's variables.", extra=FORM)
-        supplied = parse_qs((await request.body())[:4096].decode(errors="replace")).get("setup_secret", [""])[0]
-        if not _same(supplied, self.config.setup_secret):
-            return page("That secret doesn't match.", 403, FORM)
+            form = {"request": request.query_params.get("request", "")}
+        else:
+            raw = (await request.body())[:4096].decode(errors="replace")
+            form = {k: v[0] for k, v in parse_qs(raw).items()}
+        request_id = form.get("request", "")
+        waiting = self.provider.waiting(request_id)
+        if not waiting:
+            return page("This request has expired. Start connecting again from Claude.", 400)
+        if request.method == "GET":
+            return self._consent(request_id, waiting)
+
+        # The form must come from the page we showed this browser, so another site can't skip it.
+        token = form.get("form_token", "")
+        if not token or not _same(token, request.cookies.get(FORM_COOKIE, "")):
+            return self._consent(request_id, waiting, 400, "Please confirm again.")
+        supplied = form.get("setup_code", "").strip()
+        may_claim = bool(supplied) and not self.config.setup_problems() and _same(supplied, self.config.setup_secret)
+        if (supplied or self.client.owner() is None) and not may_claim:
+            return self._consent(request_id, waiting, 403, "That setup code doesn't match.")
 
         now = self.clock()
-        self.pending = {s: expiry for s, expiry in self.pending.items() if expiry > now}
+        self.states = {s: v for s, v in self.states.items() if v["expires"] > now}
         state = secrets.token_urlsafe(32)
-        self.pending[state] = now + STATE_SECONDS
+        self.states[state] = {"request": request_id, "may_claim": may_claim, "expires": now + STATE_SECONDS}
         query = urlencode(
             {
                 "response_type": "code",
@@ -73,25 +120,32 @@ class SignIn:
             }
         )
         response = RedirectResponse(f"{AUTHORIZE_URL}?{query}", status_code=303, headers=HEADERS)
-        response.set_cookie(
-            COOKIE, state, max_age=STATE_SECONDS, path="/auth", secure=True, httponly=True, samesite="lax"
-        )
+        _cookie(response, STATE_COOKIE, state, "/auth")
         return response
 
     async def callback(self, request: Request) -> Response:
         if self.config.sign_in_problems():
-            return page("Sign-in isn't configured yet.", 503)
+            return page("This server isn't configured yet.", 503)
         state = request.query_params.get("state", "")
-        cookie = request.cookies.get(COOKIE, "")
-        if not state or not _same(state, cookie) or self.pending.pop(state, 0) <= self.clock():
-            return page("This sign-in link is invalid or expired. Start again.", 400, FORM)
+        cookie = request.cookies.get(STATE_COOKIE, "")
+        saved = self.states.pop(state, None) if state and _same(state, cookie) else None
+        if not saved or saved["expires"] <= self.clock() or not self.provider.waiting(saved["request"]):
+            return page("This sign-in is invalid or expired. Start connecting again from Claude.", 400)
         code = request.query_params.get("code", "")
         if not code:
-            return page("Tesla did not authorize the app. Start again.", 400, FORM)
+            target = self.provider.deny(saved["request"])
+            return RedirectResponse(target, status_code=303, headers=HEADERS)
         try:
-            await run_in_threadpool(self.client.sign_in, code)
+            owner_changed = await run_in_threadpool(self.client.sign_in, code, saved["may_claim"])
+        except tesla.NotOwner as exc:
+            return page(str(exc), 403)
         except tesla.TeslaError as exc:
             return page(str(exc), 502)
-        response = page("Connected. You can close this tab and ask Claude about your car.")
-        response.delete_cookie(COOKIE, path="/auth")
+        if owner_changed:
+            self.provider.revoke_everything()  # connections made for the previous owner end here
+        target = self.provider.approve(saved["request"])
+        if not target:
+            return page("This request has expired. Start connecting again from Claude.", 400)
+        response = RedirectResponse(target, status_code=303, headers=HEADERS)
+        response.delete_cookie(STATE_COOKIE, path="/auth")
         return response

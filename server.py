@@ -8,6 +8,7 @@ import secrets
 
 import uvicorn
 from anyio import to_thread
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from starlette.applications import Starlette
@@ -18,6 +19,7 @@ import auth
 import config as settings
 import fmt
 import keys
+import oauth
 import tesla
 
 log = logging.getLogger("tesla-mcp")
@@ -29,20 +31,35 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
     directory = keys.data_dir()
     pem = keys.public_pem(keys.load_or_create(directory))
     client = tesla.TeslaClient(config, directory, http=http)
-    sign_in = auth.SignIn(config, client)
+    provider = oauth.Provider(config.domain, directory)
+    sign_in = auth.SignIn(config, client, provider)
 
-    problems = config.mcp_problems()
-    if problems:
-        log.warning("MCP endpoint disabled: %s", "; ".join(problems))
-    # The secret path segment is what protects your car's data. If it isn't configured properly,
-    # mount the endpoint at a random path nobody knows.
-    segment = secrets.token_urlsafe(32) if problems else config.mcp_secret
+    # Without a domain there is no sign-in to offer, so don't expose the MCP endpoint at all.
+    protection: dict = {}
+    if config.domain:
+        protection = {
+            "auth_server_provider": provider,
+            "auth": AuthSettings(
+                issuer_url=f"https://{config.domain}",
+                resource_server_url=f"https://{config.domain}/mcp",
+                required_scopes=[oauth.SCOPE],
+                client_registration_options=ClientRegistrationOptions(
+                    enabled=True, valid_scopes=[oauth.SCOPE], default_scopes=[oauth.SCOPE]
+                ),
+                # This server only accepts tokens it issued itself, for itself.
+                validate_token_resource=False,
+            ),
+        }
+    else:
+        log.warning("MCP endpoint disabled: set TESLA_DOMAIN or generate a Railway domain")
+    path = "/mcp" if config.domain else f"/{secrets.token_urlsafe(32)}"
     mcp = FastMCP(
         "tesla",
         host="0.0.0.0",
-        streamable_http_path=f"/{segment}/mcp",
+        streamable_http_path=path,
         stateless_http=True,
         log_level="WARNING",  # INFO logging can include request details
+        **protection,
     )
 
     @mcp.custom_route(keys.PUBLIC_KEY_PATH, methods=["GET"])
@@ -53,7 +70,7 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
     async def health(_: Request) -> Response:
         return PlainTextResponse("ok")
 
-    mcp.custom_route("/auth/login", methods=["GET", "POST"])(sign_in.login)
+    mcp.custom_route("/connect", methods=["GET", "POST"])(sign_in.connect)
     mcp.custom_route("/auth/callback", methods=["GET"])(sign_in.callback)
 
     def read(kind: str, vehicle: str | None) -> dict:
@@ -90,7 +107,7 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING)
-    # No access log: request paths contain the MCP secret and one-time sign-in codes.
+    # No access log: request paths contain one-time sign-in codes.
     uvicorn.run(
         create_app(),
         host="0.0.0.0",

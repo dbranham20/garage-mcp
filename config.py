@@ -17,7 +17,6 @@ class Config:
     client_secret: str
     domain: str
     setup_secret: str
-    mcp_secret: str
     api_base: str
     cache_seconds: int
 
@@ -35,16 +34,13 @@ class Config:
             )
             if not value
         ]
-        if not _SECRET.fullmatch(self.setup_secret):
-            problems.append("SETUP_SECRET must be at least 32 characters of A-Z a-z 0-9 _ -")
         return problems
 
-    def mcp_problems(self) -> list[str]:
-        if not _SECRET.fullmatch(self.mcp_secret):
-            return ["MCP_SECRET must be at least 32 characters of A-Z a-z 0-9 _ -"]
-        if self.mcp_secret == self.setup_secret:
-            return ["MCP_SECRET and SETUP_SECRET must be different"]
-        return []
+    def setup_problems(self) -> list[str]:
+        """Only matters until a Tesla account has claimed the server."""
+        if _SECRET.fullmatch(self.setup_secret):
+            return []
+        return ["SETUP_SECRET must be at least 32 characters of A-Z a-z 0-9 _ -"]
 
 
 def load() -> Config:
@@ -57,7 +53,6 @@ def load() -> Config:
         client_secret=env("TESLA_CLIENT_SECRET"),
         domain=env("TESLA_DOMAIN", env("RAILWAY_PUBLIC_DOMAIN")),
         setup_secret=env("SETUP_SECRET"),
-        mcp_secret=env("MCP_SECRET"),
         api_base=env("TESLA_API_BASE", DEFAULT_API).rstrip("/"),
         # Every uncached read is billed, so don't allow the cache to be switched off by accident.
         cache_seconds=max(60, int(seconds) if seconds.isdigit() else 300),
