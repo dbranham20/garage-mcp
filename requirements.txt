@@ -1,0 +1,4 @@
+cryptography>=42
+requests>=2.31
+starlette>=0.37
+uvicorn>=0.29
