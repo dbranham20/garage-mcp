@@ -7,8 +7,10 @@ from typing import Any
 
 PSI_PER_BAR = 14.5038
 NOTES = {
-    "last_known": "The car is asleep or offline, so this is the last reading. It was not woken.",
-    "unavailable": "The car is asleep or offline and there is no earlier reading. It was not woken.",
+    "last_known": "The car is asleep or offline, so this is the last reading. It was not woken. "
+    "If you wake it, ask again in a minute.",
+    "unavailable": "The car is asleep or offline and there is no earlier reading. It was not woken. "
+    "If you wake it, ask again in a minute.",
 }
 
 

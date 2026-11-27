@@ -24,6 +24,8 @@ ENDPOINTS = {
     "location": "drive_state;location_data",
 }
 VEHICLE_LIST_SECONDS = 3600
+# Short, so a read works soon after you wake the car. Failed calls are billed, so not zero.
+ASLEEP_SECONDS = 60
 TIMEOUT = 30
 _VIN = re.compile(r"[A-Za-z0-9]{5,32}")
 
@@ -164,7 +166,7 @@ class TeslaClient:
     def snapshot(self, vehicle: dict, kind: str) -> dict:
         """Return {"data", "fetched_at", "source"}. source is live, cached, last_known or unavailable.
 
-        A sleeping car is never woken. The "asleep" answer is cached too, because failed calls are billed.
+        A sleeping car is never woken. The "asleep" answer is cached briefly, because failed calls are billed.
         """
         vin = str(vehicle.get("vin", ""))
         if not _VIN.fullmatch(vin):
@@ -175,18 +177,20 @@ class TeslaClient:
             hit = self._cache.get(key)
             if hit and hit[0] > self.clock():
                 return {**hit[1], "source": "cached" if hit[1]["source"] == "live" else hit[1]["source"]}
+            seconds = self.config.cache_seconds
             try:
                 data = self._get(f"/api/1/vehicles/{vin}/vehicle_data", {"endpoints": ENDPOINTS[kind]})
                 result = {"data": data, "fetched_at": self.clock(), "source": "live"}
                 storage.write_json(stored, {"data": data, "fetched_at": result["fetched_at"]})
             except VehicleAsleep:
+                seconds = ASLEEP_SECONDS
                 last = storage.read_json(stored)
                 result = (
                     {**last, "source": "last_known"}
                     if last
                     else {"data": None, "fetched_at": None, "source": "unavailable"}
                 )
-            self._cache[key] = (self.clock() + self.config.cache_seconds, result)
+            self._cache[key] = (self.clock() + seconds, result)
             return result
 
 

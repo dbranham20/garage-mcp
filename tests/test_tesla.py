@@ -123,6 +123,18 @@ def test_asleep_returns_last_reading_and_is_cached(setup):
     assert not any("wake" in url for url, *_ in fake.gets)
 
 
+def test_woken_car_is_read_after_a_minute(setup):
+    client, fake, clock, _ = setup
+    fake.data_status = 408
+    assert client.snapshot(CAR, "status")["source"] == "unavailable"
+    fake.data_status = 200
+    clock.now += 59
+    assert client.snapshot(CAR, "status")["source"] == "unavailable"
+    assert len(fake.data_calls()) == 1
+    clock.now += 2
+    assert client.snapshot(CAR, "status")["source"] == "live"
+
+
 def test_asleep_without_history(setup):
     client, fake, _, _ = setup
     fake.data_status = 408

@@ -54,8 +54,8 @@ Generate each secret with `python -c "import secrets; print(secrets.token_urlsaf
 
 ## Cost
 Tesla bills your developer account per request, after a monthly discount, and failed requests below
-HTTP 500 count too. Readings are cached (including "the car is asleep") and the vehicle list is cached for
-an hour. The cache is in memory, so it resets on redeploy. Railway hosting is billed separately.
+HTTP 500 count too. Readings are cached for 5 minutes, "the car is asleep" for 1 minute, and the vehicle list
+for an hour. The cache is in memory, so it resets on redeploy. Railway hosting is billed separately.
 
 ## Security
 - **The connector URL is the only thing protecting your car's data, including its location.** Treat it like
