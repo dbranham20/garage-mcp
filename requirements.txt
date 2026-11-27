@@ -1,4 +1,6 @@
+anyio>=4
 cryptography>=42
+mcp>=1.10,<2
 requests>=2.31
 starlette>=0.37
 uvicorn>=0.29

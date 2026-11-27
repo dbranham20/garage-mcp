@@ -17,7 +17,7 @@ import keys
 
 AUTH_URL = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
 DEFAULT_API = "https://fleet-api.prd.na.vn.cloud.tesla.com"
-SCOPES = "openid vehicle_device_data"
+SCOPES = "openid vehicle_device_data vehicle_location"
 TIMEOUT = 30
 
 
