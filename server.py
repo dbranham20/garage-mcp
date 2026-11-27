@@ -72,6 +72,7 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
 
         vehicle is a name or VIN, needed only with more than one car. Readings are cached for a few minutes.
         A sleeping car is not woken: the last reading is returned with its timestamp.
+        If the result has retry_after_seconds, tell the user to wait that long after waking the car.
         """
         return await to_thread.run_sync(read, "status", vehicle)
 
@@ -80,6 +81,7 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
         """Where the car is (latitude, longitude, heading, speed). Only call when location is asked for.
 
         A sleeping car is not woken: the last known position is returned with its timestamp.
+        If the result has retry_after_seconds, tell the user to wait that long after waking the car.
         """
         return await to_thread.run_sync(read, "location", vehicle)
 

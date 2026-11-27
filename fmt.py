@@ -10,6 +10,11 @@ NOTES = {
     "last_known": "The car is asleep or offline, so this is the last reading. It was not woken.",
     "unavailable": "The car is asleep or offline and there is no earlier reading. It was not woken.",
 }
+# Addressed to the model, so the wait gets passed on instead of the user retrying into the same answer.
+RETRY_NOTE = (
+    "Tell the user: after waking the car in the Tesla app, they may need to wait up to {seconds} seconds "
+    "before asking again. Asking sooner returns this same answer, so do not retry right away."
+)
 
 
 def _drop_empty(value: Any) -> Any:
@@ -31,11 +36,16 @@ def _fahrenheit(celsius: float | None) -> int | None:
 
 def _header(vehicle: dict, snapshot: dict) -> dict:
     fetched = snapshot.get("fetched_at")
+    note = NOTES.get(snapshot["source"])
+    wait = snapshot.get("retry_after_seconds")
+    if note and wait:
+        note = f"{note} {RETRY_NOTE.format(seconds=wait)}"
     return {
         "vehicle": vehicle.get("display_name") or "Vehicle",
         "source": snapshot["source"],
         "as_of_utc": datetime.fromtimestamp(fetched, timezone.utc).isoformat(timespec="seconds") if fetched else None,
-        "note": NOTES.get(snapshot["source"]),
+        "note": note,
+        "retry_after_seconds": wait,
     }
 
 
