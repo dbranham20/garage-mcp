@@ -1,18 +1,15 @@
+import base64
 import json
 import os
 import stat
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from starlette.testclient import TestClient
 
 import config
 import fmt
-import keys
-import server
 import tesla
 
-SETUP, SECRET = "s" * 40, "m" * 40
+SETUP = "s" * 40
 VIN = "5YJTEST0000000001"
 CAR = {"vin": VIN, "display_name": "Test Car"}
 DATA = {
@@ -25,7 +22,7 @@ DATA = {
 def make_config(**changes):
     values = dict(
         client_id="id", client_secret="client-secret", domain="app.example.com", setup_secret=SETUP,
-        mcp_secret=SECRET, api_base="https://api.test", cache_seconds=300,
+        api_base="https://api.test", cache_seconds=300,
     )
     return config.Config(**{**values, **changes})
 
@@ -38,14 +35,27 @@ class Reply:
         return self._body
 
 
+def jwt(subject):
+    body = base64.urlsafe_b64encode(json.dumps({"sub": subject}).encode()).decode().rstrip("=")
+    return f"header.{body}.signature"
+
+
 class FakeTesla:
     def __init__(self):
+        self.subject = "owner-1"
         self.posts, self.gets, self.data_status, self.refreshes, self.reject_once = [], [], 200, 0, False
 
     def post(self, url, data, timeout):
         self.posts.append(data)
         self.refreshes += 1
-        return Reply(body={"access_token": f"access-{self.refreshes}", "refresh_token": f"refresh-{self.refreshes}", "expires_in": 3600})
+        return Reply(
+            body={
+                "access_token": f"access-{self.refreshes}",
+                "refresh_token": f"refresh-{self.refreshes}",
+                "id_token": jwt(self.subject),
+                "expires_in": 3600,
+            }
+        )
 
     def get(self, url, params=None, headers=None, timeout=None):
         self.gets.append((url, params, headers))
@@ -73,13 +83,13 @@ class Clock:
 def setup(tmp_path):
     fake, clock = FakeTesla(), Clock()
     client = tesla.TeslaClient(make_config(), tmp_path, http=fake, clock=clock)
-    client.sign_in("code")
+    client.sign_in("code", may_claim=True)
     return client, fake, clock, tmp_path
 
 
 def test_not_signed_in(tmp_path):
     client = tesla.TeslaClient(make_config(), tmp_path, http=FakeTesla())
-    with pytest.raises(tesla.TeslaError, match="auth/login"):
+    with pytest.raises(tesla.TeslaError, match="reconnect"):
         client.vehicles()
 
 
@@ -167,7 +177,8 @@ def test_location_requested_only_by_location(setup):
 def test_new_sign_in_forgets_previous_readings(setup):
     client, fake, _, directory = setup
     client.snapshot(CAR, "status")
-    client.sign_in("other")
+    fake.subject = "owner-2"
+    assert client.sign_in("other", may_claim=True) is True
     assert not list(directory.glob("snapshot-*"))
     assert client.snapshot(CAR, "status")["source"] == "live"
 
@@ -179,81 +190,18 @@ def test_units():
     assert result["climate"]["inside_f"] == 68
 
 
-@pytest.fixture
-def app(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    fake = FakeTesla()
-    return server.create_app(make_config(), http=fake), fake, tmp_path
+def test_only_the_owner_can_sign_in_again(setup):
+    client, fake, _, directory = setup
+    assert client.sign_in("again") is False
+    before = (directory / "tokens.json").read_text()
+    fake.subject = "stranger"
+    with pytest.raises(tesla.NotOwner):
+        client.sign_in("theirs")
+    assert (directory / "tokens.json").read_text() == before and client.owner() == "owner-1"
 
 
-def start(client, secret=SETUP):
-    return client.post("/auth/login", data={"setup_secret": secret}, follow_redirects=False)
-
-
-def test_login_requires_secret(app):
-    client = TestClient(app[0], base_url="https://app.example.com")
-    assert start(client, "wrong").status_code == 403
-    assert start(client, "").status_code == 403
-
-
-def test_sign_in_round_trip_and_state_is_single_use(app):
-    application, fake, directory = app
-    client = TestClient(application, base_url="https://app.example.com")
-    redirect = start(client)
-    assert redirect.status_code == 303
-    query = parse_qs(urlsplit(redirect.headers["location"]).query)
-    assert query["redirect_uri"] == ["https://app.example.com/auth/callback"]
-    assert "offline_access" in query["scope"][0] and "client-secret" not in redirect.headers["location"]
-    url = f"/auth/callback?code=abc&state={query['state'][0]}"
-    cookie = client.cookies.get("tesla_state")
-    assert client.get(url).status_code == 200
-    assert (directory / "tokens.json").exists()
-    client.cookies.set("tesla_state", cookie, path="/auth")
-    assert client.get(url).status_code == 400
-    assert len(fake.posts) == 1
-
-
-def test_callback_rejects_another_browser(app):
-    application, fake, _ = app
-    owner = TestClient(application, base_url="https://app.example.com")
-    state = parse_qs(urlsplit(start(owner).headers["location"]).query)["state"][0]
-    stranger = TestClient(application, base_url="https://app.example.com")
-    assert stranger.get(f"/auth/callback?code=abc&state={state}").status_code == 400
-    assert stranger.get("/auth/callback?code=abc").status_code == 400
-    assert not fake.posts
-
-
-def rpc(client, path, method, params=None):
-    return client.post(
-        path,
-        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}},
-        headers={"Accept": "application/json, text/event-stream"},
-    )
-
-
-def test_mcp_only_on_secret_path(app):
-    application, _, directory = app
-    with TestClient(application, base_url="https://app.example.com") as client:
-        assert rpc(client, "/mcp", "tools/list").status_code == 404
-        assert rpc(client, f"/{'x' * 40}/mcp", "tools/list").status_code == 404
-        listed = rpc(client, f"/{SECRET}/mcp", "tools/list")
-        assert listed.status_code == 200
-        for name in ("list_vehicles", "get_vehicle_status", "get_vehicle_location"):
-            assert name in listed.text
-        before = rpc(client, f"/{SECRET}/mcp", "tools/call", {"name": "get_vehicle_status", "arguments": {}})
-        assert "auth/login" in before.text
-        state = parse_qs(urlsplit(start(client).headers["location"]).query)["state"][0]
-        client.get(f"/auth/callback?code=abc&state={state}")
-        after = rpc(client, f"/{SECRET}/mcp", "tools/call", {"name": "get_vehicle_status", "arguments": {}})
-        assert "20123.5" in after.text and "access-1" not in after.text
-
-
-@pytest.mark.parametrize("changes", [{"mcp_secret": ""}, {"mcp_secret": "short"}, {"mcp_secret": SETUP}])
-def test_unconfigured_server_still_serves_key(tmp_path, monkeypatch, changes):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    broken = make_config(client_id="", **changes)
-    with TestClient(server.create_app(broken), base_url="https://app.example.com") as client:
-        assert client.get(keys.PUBLIC_KEY_PATH).status_code == 200
-        assert client.get("/auth/login").status_code == 503
-        if broken.mcp_secret:
-            assert rpc(client, f"/{broken.mcp_secret}/mcp", "tools/list").status_code == 404
+def test_unclaimed_server_needs_setup_code(tmp_path):
+    client = tesla.TeslaClient(make_config(), tmp_path, http=FakeTesla())
+    with pytest.raises(tesla.NotOwner):
+        client.sign_in("code")
+    assert not list(tmp_path.glob("*.json"))

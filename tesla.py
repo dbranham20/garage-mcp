@@ -5,6 +5,8 @@ This module has no call to wake_up or to any command endpoint, on purpose.
 
 from __future__ import annotations
 
+import base64
+import json
 import math
 import re
 import threading
@@ -39,6 +41,24 @@ class VehicleAsleep(TeslaError):
     pass
 
 
+class NotOwner(TeslaError):
+    pass
+
+
+def _subject(body: dict) -> str:
+    """The account's stable ID. The token came straight from Tesla's token endpoint over TLS, which is
+    what makes it trustworthy here; never pass this function a token received from a browser or client."""
+    for name in ("id_token", "access_token"):
+        try:
+            payload = str(body.get(name, "")).split(".")[1]
+            subject = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))).get("sub")
+        except (IndexError, ValueError, AttributeError):
+            continue
+        if subject:
+            return str(subject)
+    raise TeslaError("Tesla did not say which account signed in.")
+
+
 class TeslaClient:
     def __init__(self, config: Config, directory: Path, http: Any = None, clock=time.time):
         self.config = config
@@ -55,7 +75,10 @@ class TeslaClient:
         return self.directory / "tokens.json"
 
     def _sign_in_hint(self) -> str:
-        return f"Open https://{self.config.domain}/auth/login to connect your Tesla account."
+        return "Disconnect and reconnect this connector in Claude to sign in to Tesla again."
+
+    def owner(self) -> str | None:
+        return (storage.read_json(self.directory / "owner.json") or {}).get("sub")
 
     def _token_request(self, form: dict[str, str]) -> dict:
         try:
@@ -78,7 +101,9 @@ class TeslaClient:
         storage.write_json(self._token_file, tokens)
         return tokens
 
-    def sign_in(self, code: str) -> None:
+    def sign_in(self, code: str, may_claim: bool = False) -> bool:
+        """Finish a Tesla sign-in. Only the owner is accepted, unless may_claim (the setup code was
+        given). Nothing is saved for anyone else. Returns True if ownership changed."""
         body = self._token_request(
             {
                 "grant_type": "authorization_code",
@@ -91,12 +116,19 @@ class TeslaClient:
         )
         if not body.get("refresh_token"):
             raise TeslaError("Tesla did not return a refresh token. Check that offline access was granted.")
+        subject = _subject(body)
         with self._lock:
-            # This may be a different account, so forget everything about the previous one.
+            owner = self.owner()
+            changed = owner != subject
+            if changed and not may_claim:
+                raise NotOwner("This server belongs to a different Tesla account.")
+            # Forget readings from before, which matters when the account changes.
             self._cache.clear()
             for old in self.directory.glob("snapshot-*.json"):
                 old.unlink()
             self._save_tokens(body)
+            storage.write_json(self.directory / "owner.json", {"sub": subject})
+        return changed
 
     def _access_token(self, force_refresh: bool = False) -> str:
         tokens = storage.read_json(self._token_file)
