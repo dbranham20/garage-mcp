@@ -22,9 +22,10 @@ import fmt
 import keys
 import oauth
 import registrar
+import setup_page
 import tesla
 
-log = logging.getLogger("tesla-mcp")
+log = logging.getLogger("garage-mcp")
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 
 
@@ -57,7 +58,7 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
         log.warning("MCP endpoint disabled: set TESLA_DOMAIN or generate a Railway domain")
     path = "/mcp" if config.domain else f"/{secrets.token_urlsafe(32)}"
     mcp = FastMCP(
-        "tesla",
+        "garage",
         host="0.0.0.0",
         streamable_http_path=path,
         stateless_http=True,
@@ -73,6 +74,7 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
     async def health(_: Request) -> Response:
         return PlainTextResponse("ok")
 
+    mcp.custom_route("/", methods=["GET"])(setup_page.SetupPage(config, client, registration).show)
     mcp.custom_route("/connect", methods=["GET", "POST"])(sign_in.connect)
     mcp.custom_route("/auth/callback", methods=["GET"])(sign_in.callback)
 
@@ -113,7 +115,7 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
 if __name__ == "__main__":
     # stdout, because Railway shows everything on stderr as an error.
     logging.basicConfig(level=logging.WARNING, stream=sys.stdout, format="%(levelname)s %(message)s")
-    logging.getLogger("tesla-mcp").setLevel(logging.INFO)
+    logging.getLogger("garage-mcp").setLevel(logging.INFO)
     # No access log: request paths contain one-time sign-in codes.
     app = create_app()
     app.state.registration.start()

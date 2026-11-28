@@ -17,7 +17,7 @@ import register
 import storage
 from config import Config
 
-log = logging.getLogger("tesla-mcp.register")
+log = logging.getLogger("garage-mcp.register")
 RETRY_DELAYS = (5, 15, 30, 60, 120, 300)  # then stop; failed calls to Tesla can be billed
 MANUAL_RETRY_SECONDS = 60
 
@@ -71,6 +71,8 @@ class Registrar:
             self._running.release()
 
     def run(self, delays=RETRY_DELAYS, sleep=time.sleep) -> None:
+        if self.config.domain:
+            log.info("Setup steps: https://%s/", self.config.domain)
         if not self.configured:
             log.warning("Domain not registered yet: set TESLA_CLIENT_ID, TESLA_CLIENT_SECRET and a domain")
             return
