@@ -17,6 +17,7 @@ import registrar
 import tesla
 from config import Config
 
+APP_NAME = "Garage MCP"  # Tesla's terms keep its name out of app names
 AUTHORIZE_URL = "https://auth.tesla.com/oauth2/v3/authorize"
 FORM_COOKIE = "connect_form"
 STATE_COOKIE = "tesla_state"
@@ -32,8 +33,9 @@ HEADERS = {
 def page(message: str, status: int = 200, extra: str = "") -> HTMLResponse:
     body = (
         '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-        '<title>Connect Tesla</title><body style="font-family:system-ui;max-width:32rem;margin:3rem auto;padding:0 1rem">'
-        f"<h1>Connect Tesla</h1><p>{escape(message)}</p>{extra}"
+        f"<title>{APP_NAME}</title><style>body{{font-family:system-ui;max-width:32rem;margin:3rem auto;padding:0 1rem}}"
+        "h2{font-size:1.1rem;margin-top:2rem}code{user-select:all;overflow-wrap:anywhere}.warn{color:#b00}</style>"
+        f"<body><h1>{APP_NAME}</h1><p>{escape(message)}</p>{extra}"
     )
     return HTMLResponse(body, status_code=status, headers=HEADERS)
 
@@ -88,9 +90,9 @@ class SignIn:
             # Details stay in the deploy logs; this page is reachable by anyone.
             extra = (
                 "<p><strong>This server isn't registered with Tesla yet</strong>, so reading your car may fail. "
-                "Check the deploy logs, then reload this page.</p>"
+                'Check the <a href="/">setup page</a> and the deploy logs, then reload this page.</p>'
             ) + extra
-        response = page(f"{waiting['client_name']} wants to read your Tesla's data.", status, extra)
+        response = page(f"{waiting['client_name']} wants to read your car's data.", status, extra)
         _cookie(response, FORM_COOKIE, form_token, "/connect")
         return response
 
@@ -99,7 +101,8 @@ class SignIn:
         if self.client.owner() is None:
             problems += self.config.setup_problems()
         if problems:
-            return page("This server isn't configured yet: " + "; ".join(problems) + ".", 503)
+            message = "This server isn't configured yet: " + "; ".join(problems) + "."
+            return page(message, 503, '<p><a href="/">See the setup steps</a></p>')
         if request.method == "GET":
             form = {"request": request.query_params.get("request", "")}
         else:
