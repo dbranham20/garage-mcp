@@ -24,6 +24,7 @@ AUTHORIZE_URL = "https://auth.tesla.com/oauth2/v3/authorize"
 FORM_COOKIE = "connect_form"
 STATE_COOKIE = "tesla_state"
 STATE_SECONDS = 600
+MAX_FORM_BYTES = 4096  # far more than the consent form ever sends
 HEADERS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
@@ -50,6 +51,16 @@ def _cookie(response: Response, name: str, value: str, path: str) -> None:
     response.set_cookie(name, value, max_age=STATE_SECONDS, path=path, secure=True, httponly=True, samesite="lax")
 
 
+async def _read_form(request: Request) -> str | None:
+    """The posted form, or None if it is too big to be ours. Stops reading as soon as that is clear."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_FORM_BYTES:
+            return None
+    return body.decode(errors="replace")
+
+
 class SignIn:
     def __init__(
         self,
@@ -72,11 +83,15 @@ class SignIn:
             if local
             else ""
         )
-        field = '<p><label>Setup code <input type="password" name="setup_code" autocomplete="off"{}></label></p>'
-        if self.client.owner() is None:
-            code = field.format(" required") + "<p>The SETUP_SECRET from your server's variables. Asked only once.</p>"
-        else:
-            code = f"<details><summary>Switching to a different Tesla account?</summary>{field.format('')}</details>"
+        fields = (
+            '<p><label>Setup code <input type="password" name="setup_code" autocomplete="off" required></label></p>'
+            "<p>The SETUP_SECRET from your server's variables.</p>"
+        )
+        if self.client.owner() is not None:
+            fields += (
+                '<p><label><input type="checkbox" name="switch_account" value="yes"> '
+                "Switch to a different Tesla account (ends existing connections)</label></p>"
+            )
         form_token = secrets.token_urlsafe(32)
         extra = (
             f"<p>Access will be sent to <strong>{escape(target.hostname or '')}</strong>. "
@@ -85,7 +100,7 @@ class SignIn:
             '<form method="post" action="/connect">'
             f'<input type="hidden" name="request" value="{escape(request_id)}">'
             f'<input type="hidden" name="form_token" value="{form_token}">'
-            f'{code}<button type="submit">Continue to Tesla</button></form>'
+            f'{fields}<button type="submit">Continue to Tesla</button></form>'
         )
         if not self.registration.registered:
             self.registration.retry_if_stale()
@@ -99,16 +114,16 @@ class SignIn:
         return response
 
     async def connect(self, request: Request) -> Response:
-        problems = self.config.sign_in_problems()
-        if self.client.owner() is None:
-            problems += self.config.setup_problems()
+        problems = self.config.sign_in_problems() + self.config.setup_problems()
         if problems:
             message = "This server isn't configured yet: " + "; ".join(problems) + "."
             return page(message, 503, '<p><a href="/">See the setup steps</a></p>')
         if request.method == "GET":
             form = {"request": request.query_params.get("request", "")}
         else:
-            raw = (await request.body())[:4096].decode(errors="replace")
+            raw = await _read_form(request)
+            if raw is None:
+                return page("That form is too large.", 413)
             form = {k: v[0] for k, v in parse_qs(raw).items()}
         request_id = form.get("request", "")
         waiting = self.provider.waiting(request_id)
@@ -121,13 +136,22 @@ class SignIn:
         token = form.get("form_token", "")
         if not token or not _same(token, request.cookies.get(FORM_COOKIE, "")):
             return self._consent(request_id, waiting, 400, "Please confirm again.")
-        supplied = form.get("setup_code", "").strip()
-        may_claim = bool(supplied) and not self.config.setup_problems() and _same(supplied, self.config.setup_secret)
-        if (supplied or self.client.owner() is None) and not may_claim:
+        # Asked of the owner too: otherwise anyone who got the owner to click through a sign-in
+        # they didn't start could be connected to the car.
+        if not _same(form.get("setup_code", "").strip(), self.config.setup_secret):
             return self._consent(request_id, waiting, 403, "That setup code doesn't match.")
+        # The first sign-in claims the server. After that the owner only changes when asked for,
+        # so signing in to the wrong account by mistake can't take it over.
+        may_claim = self.client.owner() is None or form.get("switch_account") == "yes"
 
         now = self.clock()
-        self.states = {s: v for s, v in self.states.items() if v["expires"] > now}
+        # Keep one sign-in per waiting request and none for requests that are gone, so replaying
+        # the form can't pile them up.
+        self.states = {
+            s: v
+            for s, v in self.states.items()
+            if v["expires"] > now and v["request"] != request_id and v["request"] in self.provider.pending
+        }
         state = secrets.token_urlsafe(32)
         self.states[state] = {"request": request_id, "may_claim": may_claim, "expires": now + STATE_SECONDS}
         query = urlencode(
@@ -161,7 +185,7 @@ class SignIn:
         try:
             owner_changed = await run_in_threadpool(self.client.sign_in, code, saved["may_claim"])
         except tesla.NotOwner as exc:
-            return page(str(exc), 403)
+            return page(f"{exc} To switch accounts, start connecting again and tick the switch box.", 403)
         except tesla.TeslaError as exc:
             return page(str(exc), 502)
         if owner_changed:

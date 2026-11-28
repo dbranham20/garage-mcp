@@ -1,7 +1,8 @@
 """OAuth for the Claude connection, with Tesla as the proof of identity.
 
-Claude registers itself, sends the user to /connect, and the user signs in to Tesla. The first Tesla
-account to connect (using SETUP_SECRET) owns the server; after that only that account is accepted.
+Claude registers itself and sends the user to /connect, where every new connection takes SETUP_SECRET
+and a Tesla sign-in. The first Tesla account to connect owns the server; after that only that account is
+accepted, unless the user explicitly switches accounts.
 """
 
 from __future__ import annotations
@@ -38,7 +39,9 @@ CODE_SECONDS = 300
 PENDING_SECONDS = 600
 MAX_CLIENTS = 100
 MAX_CLIENT_BYTES = 4096
-MAX_PENDING = 100
+MAX_PENDING_PER_CLIENT = 5  # one app can't crowd out another's
+MAX_PENDING = MAX_CLIENTS * MAX_PENDING_PER_CLIENT
+MAX_REQUEST_BYTES = 4096  # per waiting request; Claude's are a few hundred
 
 
 def redirect_allowed(uri: str) -> bool:
@@ -101,7 +104,12 @@ class Provider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken,
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
         if not redirect_allowed(str(params.redirect_uri)):
             raise AuthorizeError("invalid_request", "Redirect address not allowed.")
+        if len(params.model_dump_json()) > MAX_REQUEST_BYTES:
+            raise AuthorizeError("invalid_request", "Request is too large.")
         self._prune()
+        same_client = [k for k, v in self.pending.items() if v["client_id"] == client.client_id]
+        for oldest in same_client[: max(0, len(same_client) - MAX_PENDING_PER_CLIENT + 1)]:
+            del self.pending[oldest]
         while len(self.pending) >= MAX_PENDING:
             self.pending.pop(next(iter(self.pending)))
         request_id = secrets.token_urlsafe(32)

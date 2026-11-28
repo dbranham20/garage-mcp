@@ -105,22 +105,40 @@ def test_first_connection_needs_setup_code(app: App, code: str | None) -> None:
     assert not fake.posts
 
 
-def test_owner_reconnects_without_code(app: App) -> None:
+@pytest.mark.parametrize("code", [None, "", "wrong" * 10])
+def test_every_new_connection_needs_setup_code(app: App, code: str | None) -> None:
+    browser, fake, _ = app
+    first_client, first_code = connect(browser)
+    first = exchange(browser, first_client, first_code).json()
+    client_id = register_client(browser).json()["client_id"]
+    for switch in (False, True):
+        refused = consent(browser, authorize(browser, client_id), code, switch=switch)
+        assert refused.status_code == 403 and "location" not in refused.headers
+    assert len(fake.posts) == 1  # only the first connection ever reached Tesla
+    assert call(browser, first["access_token"]).status_code == 200
+
+
+def test_owner_reconnects_with_code(app: App) -> None:
     browser, _, _ = app
     first_client, code = connect(browser)
     first = exchange(browser, first_client, code).json()
-    second_client, code = connect(browser, code=None)
+    second_client, code = connect(browser)
     assert exchange(browser, second_client, code).status_code == 200
     assert call(browser, first["access_token"]).status_code == 200
 
 
 def test_stranger_is_refused_after_claim(app: App) -> None:
-    browser, fake, _ = app
-    connect(browser)
+    browser, fake, directory = app
+    client_id, code = connect(browser)
+    owner = exchange(browser, client_id, code).json()
+    saved = (directory / "owner.json").read_text(), (directory / "tokens.json").read_text()
     fake.subject = "stranger"
-    client_id = register_client(browser).json()["client_id"]
-    refused = tesla_returns(browser, consent(browser, authorize(browser, client_id), None))
+    other = register_client(browser).json()["client_id"]
+    refused = tesla_returns(browser, consent(browser, authorize(browser, other)))  # right code, no switch
     assert refused.status_code == 403 and "location" not in refused.headers
+    assert "switch box" in refused.text
+    assert ((directory / "owner.json").read_text(), (directory / "tokens.json").read_text()) == saved
+    assert call(browser, owner["access_token"]).status_code == 200
 
 
 def test_switching_owner_ends_old_connections(app: App) -> None:
@@ -128,7 +146,7 @@ def test_switching_owner_ends_old_connections(app: App) -> None:
     client_id, code = connect(browser)
     old = exchange(browser, client_id, code).json()
     fake.subject = "owner-2"
-    connect(browser, code=SETUP)
+    connect(browser, switch=True)
     assert call(browser, old["access_token"]).status_code == 401
     assert refresh(browser, client_id, old["refresh_token"]).status_code == 400
 
@@ -196,6 +214,30 @@ def test_without_setup_secret_an_unclaimed_server_stays_closed(tmp_path: Path, m
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     with TestClient(server.create_app(make_config(setup_secret="")), base_url=BASE) as browser:
         assert browser.get("/connect", params={"request": "x"}).status_code == 503
+
+
+@pytest.mark.parametrize("secret", ["", "short"])
+def test_without_setup_secret_a_claimed_server_takes_no_new_connections(app: App, secret: str) -> None:
+    browser, fake, directory = app
+    client_id, code = connect(browser)
+    tokens = exchange(browser, client_id, code).json()
+    changed = server.create_app(make_config(setup_secret=secret), http=fake)
+    with TestClient(changed, base_url=BASE, follow_redirects=False) as later:
+        assert later.get("/connect", params={"request": "x"}).status_code == 503
+        assert later.post("/connect", data={"request": "x", "setup_code": secret}).status_code == 503
+        assert call(later, tokens["access_token"]).status_code == 200  # existing connections carry on
+    assert (directory / "owner.json").exists()
+
+
+def test_switch_box_is_offered_only_once_claimed(app: App) -> None:
+    browser, _, _ = app
+    client_id = register_client(browser).json()["client_id"]
+    before = browser.get("/connect", params={"request": authorize(browser, client_id)}).text
+    assert 'name="setup_code" autocomplete="off" required' in before and "switch_account" not in before
+    connect(browser)
+    after = browser.get("/connect", params={"request": authorize(browser, client_id)}).text
+    assert 'name="setup_code" autocomplete="off" required' in after
+    assert 'name="switch_account"' in after and "checked" not in after
 
 
 def test_connect_page_warns_until_registered(app: App) -> None:

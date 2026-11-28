@@ -68,12 +68,19 @@ class Registrar:
             storage.write_json(self.file, {"fingerprint": self._fingerprint()})
             self.error = ""
             return True
-        except (register.RegistrationError, requests.RequestException, KeyError, ValueError) as exc:
-            self.error = str(exc)
-            log.warning("Tesla domain registration failed: %s", self.error)
-            return False
+        except register.RegistrationError as exc:
+            return self._failed(str(exc))
+        except (KeyError, ValueError) as exc:
+            return self._failed(f"Unexpected reply from Tesla ({type(exc).__name__}).")
+        except requests.RequestException as exc:
+            return self._failed(f"Network error ({type(exc).__name__}).")
         finally:
             self._running.release()
+
+    def _failed(self, reason: str) -> bool:
+        self.error = reason
+        log.warning("Tesla domain registration failed: %s", reason)
+        return False
 
     def run(self, delays: Iterable[float] = RETRY_DELAYS, sleep: Callable[[float], None] = time.sleep) -> None:
         if self.config.domain:

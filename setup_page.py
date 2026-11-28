@@ -42,7 +42,7 @@ class SetupPage:
         has_credentials = bool(self.config.client_id and self.config.client_secret)
         registered = has_credentials and self.registration.registered
         warning = ""
-        if self.client.owner() is None and self.config.setup_problems():
+        if self.config.setup_problems():
             warning = (
                 f"<p class=warn>Fix this in your Railway variables: {escape(self.config.setup_problems()[0])}.</p>"
             )
@@ -74,7 +74,7 @@ class SetupPage:
                 _step(
                     "4. Connect Claude",
                     f"<p>In Claude, add a custom connector with this URL: {_value(f'https://{domain}/mcp')}</p>"
-                    f"<p>Click Connect. The first time, enter {_value('SETUP_SECRET')} from your Railway variables, "
+                    f"<p>Click Connect, enter {_value('SETUP_SECRET')} from your Railway variables, "
                     "then sign in to Tesla.</p>",
                 ),
             )

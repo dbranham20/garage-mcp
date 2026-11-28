@@ -18,6 +18,7 @@ from typing import Any
 import requests
 
 import keys
+import tesla
 
 AUTH_URL = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
 DEFAULT_API = "https://fleet-api.prd.na.vn.cloud.tesla.com"
@@ -37,9 +38,11 @@ def clean_domain(value: str) -> str:
     return host
 
 
-def _check(response: Any, step: str) -> dict[str, Any]:
+def _check(response: Any, step: str, hint: str) -> dict[str, Any]:
     if not response.ok:
-        raise RegistrationError(f"{step} failed: HTTP {response.status_code} {response.text[:500]}")
+        # Never include the reply itself: this text ends up in the deploy logs.
+        status = f"HTTP {response.status_code} {tesla.error_code(response)}".rstrip()
+        raise RegistrationError(f"{step} failed: {status}. {hint}")
     body: dict[str, Any] = response.json()
     return body
 
@@ -79,6 +82,7 @@ def register(
             timeout=TIMEOUT,
         ),
         "Partner token request",
+        "Check the client ID, client secret and region.",
     )["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
     report("2/3 Got a partner token")
@@ -86,6 +90,7 @@ def register(
     _check(
         http.post(f"{api}/api/1/partner_accounts", json={"domain": domain}, headers=headers, timeout=TIMEOUT),
         "Domain registration",
+        f"Check that your Tesla app's allowed origin is https://{domain}",
     )
     report(f"3/3 Tesla accepted the registration for {domain}")
 
@@ -97,10 +102,11 @@ def register(
             timeout=TIMEOUT,
         ),
         "Verification",
+        "Redeploy to try again.",
     )
     reported = str((body.get("response") or {}).get("public_key", "")).lower()
     if reported != expected:
-        raise RegistrationError(f"Registered, but the key Tesla reports does not match. Response: {body}")
+        raise RegistrationError("Registered, but the key Tesla reports does not match the one this server serves.")
     report("Verified: Tesla holds the same public key your server is serving.")
 
 
@@ -118,8 +124,11 @@ def main(argv: list[str]) -> int:
             client_secret,
             os.environ.get("TESLA_API_BASE", DEFAULT_API).rstrip("/"),
         )
-    except (RegistrationError, requests.RequestException) as exc:
+    except RegistrationError as exc:
         print(exc, file=sys.stderr)  # noqa: T201 - command-line script
+        return 1
+    except requests.RequestException as exc:
+        print(f"Network error ({type(exc).__name__}).", file=sys.stderr)  # noqa: T201 - command-line script
         return 1
     return 0
 
