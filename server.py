@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import logging
 import os
-import secrets
 import sys
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import uvicorn
 from anyio import to_thread
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
+from starlette.routing import Route
 
 import auth
 import config as settings
@@ -29,6 +31,8 @@ import tesla
 
 log = logging.getLogger("garage-mcp")
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
+CLAUDE_ORIGINS = ("https://claude.ai", "https://claude.com")
+Handler = Callable[[Request], Awaitable[Response]]
 
 
 async def health(_: Request) -> Response:
@@ -45,42 +49,55 @@ def create_app(config: settings.Config | None = None, http: Any = None) -> Starl
     registration = registrar.Registrar(config, directory, pem)
     sign_in = auth.SignIn(config, client, provider, registration)
 
-    # Without a domain there is no sign-in to offer, so don't expose the MCP endpoint at all.
-    protection: dict[str, Any] = {}
-    if config.domain:
-        protection = {
-            "auth_server_provider": provider,
-            "auth": AuthSettings(
-                issuer_url=f"https://{config.domain}",  # type: ignore[arg-type]  # pydantic parses the string
-                resource_server_url=f"https://{config.domain}/mcp",  # type: ignore[arg-type]  # as above
-                required_scopes=[oauth.SCOPE],
-                client_registration_options=ClientRegistrationOptions(
-                    enabled=True, valid_scopes=[oauth.SCOPE], default_scopes=[oauth.SCOPE]
-                ),
-                # This server only accepts tokens it issued itself, for itself.
-                validate_token_resource=False,
-            ),
-        }
-    else:
-        log.warning("MCP endpoint disabled: set TESLA_DOMAIN or generate a Railway domain")
-    path = "/mcp" if config.domain else f"/{secrets.token_urlsafe(32)}"
-    mcp = FastMCP(
-        "garage",
-        host="0.0.0.0",  # noqa: S104 - Railway routes traffic to the container; OAuth protects /mcp
-        streamable_http_path=path,
-        stateless_http=True,
-        log_level="WARNING",  # INFO logging can include request details
-        **protection,
-    )
-
     async def public_key(_: Request) -> Response:
         return Response(pem, media_type="application/x-pem-file")
 
-    mcp.custom_route(keys.PUBLIC_KEY_PATH, methods=["GET"])(public_key)
-    mcp.custom_route("/health", methods=["GET"])(health)
-    mcp.custom_route("/", methods=["GET"])(setup_page.SetupPage(config, client, registration).show)
-    mcp.custom_route("/connect", methods=["GET", "POST"])(sign_in.connect)
-    mcp.custom_route("/auth/callback", methods=["GET"])(sign_in.callback)
+    routes: list[tuple[str, Handler, list[str]]] = [
+        (keys.PUBLIC_KEY_PATH, public_key, ["GET"]),
+        ("/health", health, ["GET"]),
+        ("/", setup_page.SetupPage(config, client, registration).show, ["GET"]),
+        ("/connect", sign_in.connect, ["GET", "POST"]),
+        ("/auth/callback", sign_in.callback, ["GET"]),
+    ]
+    if config.domain:
+        mcp = _mcp_server(config, client, provider)
+        for path, handler, methods in routes:
+            mcp.custom_route(path, methods=methods)(handler)
+        app = mcp.streamable_http_app()
+    else:
+        # Without a domain there is no sign-in to offer, so there must be no MCP endpoint at all.
+        log.warning("MCP endpoint disabled: set TESLA_DOMAIN or generate a Railway domain")
+        app = Starlette(routes=[Route(path, handler, methods=methods) for path, handler, methods in routes])
+    app.state.registration = registration  # started by the entry point, so tests never call Tesla
+    return app
+
+
+def _mcp_server(config: settings.Config, client: tesla.TeslaClient, provider: oauth.Provider) -> FastMCP:
+    """The MCP endpoint and its tools, behind OAuth. Only call this with a domain."""
+    mcp = FastMCP(
+        "garage",
+        host="0.0.0.0",  # noqa: S104 - Railway routes traffic to the container; OAuth protects /mcp
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        log_level="WARNING",  # INFO logging can include request details
+        auth_server_provider=provider,
+        auth=AuthSettings(
+            issuer_url=f"https://{config.domain}",  # type: ignore[arg-type]  # pydantic parses the string
+            resource_server_url=f"https://{config.domain}/mcp",  # type: ignore[arg-type]  # as above
+            required_scopes=[oauth.SCOPE],
+            client_registration_options=ClientRegistrationOptions(
+                enabled=True, valid_scopes=[oauth.SCOPE], default_scopes=[oauth.SCOPE]
+            ),
+            # This server only accepts tokens it issued itself, for itself.
+            validate_token_resource=False,
+        ),
+        # Refuse requests addressed to any other host. Requests without an Origin header are still accepted.
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=[config.domain, f"{config.domain}:443"],
+            allowed_origins=[f"https://{config.domain}", *CLAUDE_ORIGINS],
+        ),
+    )
 
     def read(kind: str, vehicle: str | None) -> dict[str, Any]:
         found = client.find_vehicle(vehicle)
@@ -112,9 +129,7 @@ def create_app(config: settings.Config | None = None, http: Any = None) -> Starl
         """
         return await to_thread.run_sync(read, "location", vehicle)
 
-    app = mcp.streamable_http_app()
-    app.state.registration = registration  # started by the entry point, so tests never call Tesla
-    return app
+    return mcp
 
 
 if __name__ == "__main__":

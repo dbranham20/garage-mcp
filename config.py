@@ -51,7 +51,7 @@ def load() -> Config:
     return Config(
         client_id=env("TESLA_CLIENT_ID"),
         client_secret=env("TESLA_CLIENT_SECRET"),
-        domain=env("TESLA_DOMAIN", env("RAILWAY_PUBLIC_DOMAIN")),
+        domain=env("TESLA_DOMAIN", env("RAILWAY_PUBLIC_DOMAIN")).lower(),  # Host headers are compared to it
         setup_secret=env("SETUP_SECRET"),
         api_base=env("TESLA_API_BASE", DEFAULT_API).rstrip("/"),
         # Every uncached read is billed, so don't allow the cache to be switched off by accident.

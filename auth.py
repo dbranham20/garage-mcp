@@ -24,6 +24,7 @@ AUTHORIZE_URL = "https://auth.tesla.com/oauth2/v3/authorize"
 FORM_COOKIE = "connect_form"
 STATE_COOKIE = "tesla_state"
 STATE_SECONDS = 600
+MAX_FORM_BYTES = 4096  # far more than the consent form ever sends
 HEADERS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
@@ -48,6 +49,16 @@ def _same(a: str, b: str) -> bool:
 
 def _cookie(response: Response, name: str, value: str, path: str) -> None:
     response.set_cookie(name, value, max_age=STATE_SECONDS, path=path, secure=True, httponly=True, samesite="lax")
+
+
+async def _read_form(request: Request) -> str | None:
+    """The posted form, or None if it is too big to be ours. Stops reading as soon as that is clear."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_FORM_BYTES:
+            return None
+    return body.decode(errors="replace")
 
 
 class SignIn:
@@ -108,7 +119,9 @@ class SignIn:
         if request.method == "GET":
             form = {"request": request.query_params.get("request", "")}
         else:
-            raw = (await request.body())[:4096].decode(errors="replace")
+            raw = await _read_form(request)
+            if raw is None:
+                return page("That form is too large.", 413)
             form = {k: v[0] for k, v in parse_qs(raw).items()}
         request_id = form.get("request", "")
         waiting = self.provider.waiting(request_id)
@@ -127,7 +140,13 @@ class SignIn:
             return self._consent(request_id, waiting, 403, "That setup code doesn't match.")
 
         now = self.clock()
-        self.states = {s: v for s, v in self.states.items() if v["expires"] > now}
+        # Keep one sign-in per waiting request and none for requests that are gone, so replaying
+        # the form can't pile them up.
+        self.states = {
+            s: v
+            for s, v in self.states.items()
+            if v["expires"] > now and v["request"] != request_id and v["request"] in self.provider.pending
+        }
         state = secrets.token_urlsafe(32)
         self.states[state] = {"request": request_id, "may_claim": may_claim, "expires": now + STATE_SECONDS}
         query = urlencode(

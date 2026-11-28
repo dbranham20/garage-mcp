@@ -22,6 +22,7 @@ from config import Config
 
 TOKEN_URL = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"  # noqa: S105 - a URL, not a password
 SCOPES = "openid offline_access vehicle_device_data vehicle_location"
+_ERROR_CODE = re.compile(r"[a-z_]{1,40}")
 ENDPOINTS = {
     "status": "charge_state;climate_state;vehicle_state",
     # Asking for location_data makes the car show its location-sharing icon, so only ask when needed.
@@ -88,9 +89,8 @@ class TeslaClient:
             raise TeslaError("Could not reach Tesla's sign-in server.") from exc
         if not response.ok:
             # Report only the status and error code; the body of a token response is never echoed.
-            code = _error_code(response)
             hint = f" {self._sign_in_hint()}" if response.status_code in (400, 401) else ""
-            raise TeslaError(f"Tesla sign-in failed: HTTP {response.status_code} {code}.{hint}")
+            raise TeslaError(f"Tesla sign-in failed: {_status(response)}.{hint}")
         body: dict[str, Any] = response.json()
         return body
 
@@ -240,11 +240,22 @@ class TeslaClient:
             return {**result, "retry_after_seconds": seconds}
 
 
-def _error_code(response: Any) -> str:
+def error_code(response: Any) -> str:
+    """Tesla's short error code, such as invalid_grant. Anything else in the reply is dropped."""
     try:
-        return str(response.json().get("error", ""))[:100]
+        code = response.json().get("error")
     except (ValueError, AttributeError):
         return ""
+    return code if isinstance(code, str) and _ERROR_CODE.fullmatch(code) else ""
+
+
+def _status(response: Any) -> str:
+    return f"HTTP {response.status_code} {error_code(response)}".rstrip()
+
+
+def _retry_after(response: Any) -> str:
+    seconds = str(response.headers.get("Retry-After", ""))
+    return f"{seconds} seconds" if re.fullmatch(r"[0-9]{1,6}", seconds) else "unknown"
 
 
 def _explain(response: Any) -> str:
@@ -258,6 +269,6 @@ def _explain(response: Any) -> str:
             "Redeploy to register again, then check the deploy logs."
         ),
         421: "Wrong region. Set TESLA_API_BASE to your region's Fleet API URL.",
-        429: f"Rate or billing limit reached. Retry after: {response.headers.get('Retry-After', 'unknown')}.",
+        429: f"Rate or billing limit reached. Retry after: {_retry_after(response)}.",
     }.get(status, "Tesla returned an error.")
-    return f"{reason} (HTTP {status} {_error_code(response)})"
+    return f"{reason} ({_status(response)})"
