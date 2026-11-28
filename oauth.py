@@ -10,7 +10,9 @@ import hashlib
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from mcp.server.auth.provider import (
@@ -59,16 +61,17 @@ def _digest(token: str) -> str:
 
 
 class Provider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, AccessToken]):
-    def __init__(self, domain: str, directory: Path, clock=time.time):
+    def __init__(self, domain: str, directory: Path, clock: Callable[[], float] = time.time):
         self.domain = domain
         self.file = directory / "oauth.json"
         self.clock = clock
         self._lock = threading.RLock()
-        self.pending: dict[str, dict] = {}  # authorization requests waiting for the user
+        self.pending: dict[str, dict[str, Any]] = {}  # authorization requests waiting for the user
         self.codes: dict[str, AuthorizationCode] = {}
 
-    def _load(self) -> dict:
-        return storage.read_json(self.file) or {"clients": {}, "access": {}, "refresh": {}}
+    def _load(self) -> dict[str, Any]:
+        data: dict[str, Any] = storage.read_json(self.file) or {"clients": {}, "access": {}, "refresh": {}}
+        return data
 
     # -------------------------------------------------------------- clients
 
@@ -115,7 +118,7 @@ class Provider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken,
         self.pending = {k: v for k, v in self.pending.items() if v["expires"] > now}
         self.codes = {k: v for k, v in self.codes.items() if v.expires_at > now}
 
-    def waiting(self, request_id: str) -> dict | None:
+    def waiting(self, request_id: str) -> dict[str, Any] | None:
         self._prune()
         return self.pending.get(request_id)
 
@@ -148,18 +151,22 @@ class Provider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken,
 
     # -------------------------------------------------------------- tokens
 
-    async def load_authorization_code(self, client, authorization_code: str) -> AuthorizationCode | None:
+    async def load_authorization_code(
+        self, client: OAuthClientInformationFull, authorization_code: str
+    ) -> AuthorizationCode | None:
         self._prune()
         code = self.codes.get(authorization_code)
         return code if code and code.client_id == client.client_id else None
 
-    async def exchange_authorization_code(self, client, authorization_code: AuthorizationCode) -> OAuthToken:
+    async def exchange_authorization_code(
+        self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode
+    ) -> OAuthToken:
         if not self.codes.pop(authorization_code.code, None):
             raise TokenError("invalid_grant", "Code already used.")
         with self._lock:
-            return self._issue(self._load(), client.client_id, authorization_code.scopes)
+            return self._issue(self._load(), str(client.client_id), authorization_code.scopes)
 
-    def _issue(self, data: dict, client_id: str, scopes: list[str]) -> OAuthToken:
+    def _issue(self, data: dict[str, Any], client_id: str, scopes: list[str]) -> OAuthToken:
         now = int(self.clock())
         grant = secrets.token_urlsafe(16)
         access, refresh = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
@@ -171,14 +178,14 @@ class Provider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken,
         storage.write_json(self.file, data)  # only hashes of tokens are stored
         return OAuthToken(
             access_token=access,
-            token_type="Bearer",
+            token_type="Bearer",  # noqa: S106 - the OAuth token type, not a password
             expires_in=ACCESS_SECONDS,
             refresh_token=refresh,
             scope=" ".join(scopes),
         )
 
-    def _find(self, kind: str, token: str) -> dict | None:
-        entry = self._load()[kind].get(_digest(token))
+    def _find(self, kind: str, token: str) -> dict[str, Any] | None:
+        entry: dict[str, Any] | None = self._load()[kind].get(_digest(token))
         return entry if entry and entry["expires_at"] > self.clock() else None
 
     async def load_access_token(self, token: str) -> AccessToken | None:
@@ -187,23 +194,25 @@ class Provider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken,
             return None
         return AccessToken(token=token, **{k: entry[k] for k in ("client_id", "scopes", "expires_at")})
 
-    async def load_refresh_token(self, client, refresh_token: str) -> RefreshToken | None:
+    async def load_refresh_token(self, client: OAuthClientInformationFull, refresh_token: str) -> RefreshToken | None:
         entry = self._find("refresh", refresh_token)
         if not entry or entry["client_id"] != client.client_id:
             return None
         return RefreshToken(token=refresh_token, **{k: entry[k] for k in ("client_id", "scopes", "expires_at")})
 
-    async def exchange_refresh_token(self, client, refresh_token: RefreshToken, scopes: list[str]) -> OAuthToken:
+    async def exchange_refresh_token(
+        self, client: OAuthClientInformationFull, refresh_token: RefreshToken, scopes: list[str]
+    ) -> OAuthToken:
         with self._lock:
             data = self._load()
             old = data["refresh"].get(_digest(refresh_token.token))
             if not old:
                 raise TokenError("invalid_grant", "Refresh token already used.")
             self._drop_grant(data, old["grant"])  # rotate: the old pair stops working now
-            return self._issue(data, client.client_id, scopes or old["scopes"])
+            return self._issue(data, str(client.client_id), scopes or old["scopes"])
 
     @staticmethod
-    def _drop_grant(data: dict, grant: str) -> None:
+    def _drop_grant(data: dict[str, Any], grant: str) -> None:
         for kind in ("access", "refresh"):
             data[kind] = {k: v for k, v in data[kind].items() if v["grant"] != grant}
 

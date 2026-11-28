@@ -1,2 +1,9 @@
+# Tests and checks. Pinned so CI results don't change underneath you; Dependabot proposes updates.
 -r requirements.txt
+httpx2==2.16.2
+mypy==2.4.1
+pip-audit==2.10.1
 pytest==9.2.0
+pytest-cov==7.1.0
+ruff==0.17.6
+types-requests==2.33.0.20261030

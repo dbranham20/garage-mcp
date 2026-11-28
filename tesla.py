@@ -11,6 +11,7 @@ import math
 import re
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ import requests
 import storage
 from config import Config
 
-TOKEN_URL = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
+TOKEN_URL = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"  # noqa: S105 - a URL, not a password
 SCOPES = "openid offline_access vehicle_device_data vehicle_location"
 ENDPOINTS = {
     "status": "charge_state;climate_state;vehicle_state",
@@ -45,7 +46,7 @@ class NotOwner(TeslaError):
     pass
 
 
-def _subject(body: dict) -> str:
+def _subject(body: dict[str, Any]) -> str:
     """The account's stable ID. The token came straight from Tesla's token endpoint over TLS, which is
     what makes it trustworthy here; never pass this function a token received from a browser or client."""
     for name in ("id_token", "access_token"):
@@ -60,7 +61,7 @@ def _subject(body: dict) -> str:
 
 
 class TeslaClient:
-    def __init__(self, config: Config, directory: Path, http: Any = None, clock=time.time):
+    def __init__(self, config: Config, directory: Path, http: Any = None, clock: Callable[[], float] = time.time):
         self.config = config
         self.directory = directory
         self.http = http or requests.Session()
@@ -80,7 +81,7 @@ class TeslaClient:
     def owner(self) -> str | None:
         return (storage.read_json(self.directory / "owner.json") or {}).get("sub")
 
-    def _token_request(self, form: dict[str, str]) -> dict:
+    def _token_request(self, form: dict[str, str]) -> dict[str, Any]:
         try:
             response = self.http.post(TOKEN_URL, data=form, timeout=TIMEOUT)
         except requests.RequestException as exc:
@@ -90,9 +91,10 @@ class TeslaClient:
             code = _error_code(response)
             hint = f" {self._sign_in_hint()}" if response.status_code in (400, 401) else ""
             raise TeslaError(f"Tesla sign-in failed: HTTP {response.status_code} {code}.{hint}")
-        return response.json()
+        body: dict[str, Any] = response.json()
+        return body
 
-    def _save_tokens(self, body: dict, previous_refresh: str = "") -> dict:
+    def _save_tokens(self, body: dict[str, Any], previous_refresh: str = "") -> dict[str, Any]:
         tokens = {
             "access_token": body["access_token"],
             "refresh_token": body.get("refresh_token") or previous_refresh,
@@ -135,7 +137,7 @@ class TeslaClient:
         if not tokens:
             raise TeslaError(f"Not connected to Tesla yet. {self._sign_in_hint()}")
         if not force_refresh and tokens["expires_at"] - 60 > self.clock():
-            return tokens["access_token"]
+            return str(tokens["access_token"])
         body = self._token_request(
             {
                 "grant_type": "refresh_token",
@@ -144,11 +146,11 @@ class TeslaClient:
             }
         )
         # Refresh tokens are single use: persist the new one before doing anything else.
-        return self._save_tokens(body, tokens["refresh_token"])["access_token"]
+        return str(self._save_tokens(body, tokens["refresh_token"])["access_token"])
 
     # -------------------------------------------------------------- reads
 
-    def _get(self, path: str, params: dict | None = None) -> Any:
+    def _get(self, path: str, params: dict[str, str] | None = None) -> Any:
         token = self._access_token()
         for attempt in (1, 2):
             try:
@@ -172,7 +174,7 @@ class TeslaClient:
             raise TeslaError(_explain(response))
         return response.json().get("response")
 
-    def _cached(self, key: str, seconds: int, fetch) -> Any:
+    def _cached(self, key: str, seconds: int, fetch: Callable[[], Any]) -> Any:
         hit = self._cache.get(key)
         if hit and hit[0] > self.clock():
             return hit[1]
@@ -180,11 +182,14 @@ class TeslaClient:
         self._cache[key] = (self.clock() + seconds, value)
         return value
 
-    def vehicles(self) -> list[dict]:
+    def vehicles(self) -> list[dict[str, Any]]:
         with self._lock:
-            return self._cached("vehicles", VEHICLE_LIST_SECONDS, lambda: self._get("/api/1/vehicles") or [])
+            found: list[dict[str, Any]] = self._cached(
+                "vehicles", VEHICLE_LIST_SECONDS, lambda: self._get("/api/1/vehicles") or []
+            )
+            return found
 
-    def find_vehicle(self, wanted: str | None) -> dict:
+    def find_vehicle(self, wanted: str | None) -> dict[str, Any]:
         found = self.vehicles()
         if not found:
             raise TeslaError("No vehicles on this Tesla account.")
@@ -198,7 +203,7 @@ class TeslaClient:
                 return vehicle
         raise TeslaError(f"No vehicle called {wanted!r}.")
 
-    def snapshot(self, vehicle: dict, kind: str) -> dict:
+    def snapshot(self, vehicle: dict[str, Any], kind: str) -> dict[str, Any]:
         """Return {"data", "fetched_at", "source"}. source is live, cached, last_known or unavailable.
 
         Asleep results also carry "retry_after_seconds": how long until Tesla will be asked again.
@@ -248,7 +253,10 @@ def _explain(response: Any) -> str:
         401: "Tesla rejected the sign-in. Connect your account again, and check remote access is on in the car.",
         402: "Tesla requires payment. Check billing on developer.tesla.com.",
         403: "Not permitted. Check that the required scope was granted.",
-        412: "This app isn't registered with Tesla in this region. Redeploy to register again, then check the deploy logs.",
+        412: (
+            "This app isn't registered with Tesla in this region. "
+            "Redeploy to register again, then check the deploy logs."
+        ),
         421: "Wrong region. Set TESLA_API_BASE to your region's Fleet API URL.",
         429: f"Rate or billing limit reached. Retry after: {response.headers.get('Retry-After', 'unknown')}.",
     }.get(status, "Tesla returned an error.")

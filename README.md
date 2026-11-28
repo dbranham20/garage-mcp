@@ -87,7 +87,10 @@ it resets on redeploy. Railway hosting is billed separately.
 
 ## Development
     pip install -r requirements-dev.txt
-    python -m pytest -q tests
+    ruff check . && ruff format --check . && mypy && python -m pytest
+
+Every pull request also runs Semgrep, a secret scan of the full history and a dependency audit. The
+standards any AI assistant working here must follow are in [`CLAUDE.md`](CLAUDE.md).
 
 ## License
 [MIT](LICENSE)

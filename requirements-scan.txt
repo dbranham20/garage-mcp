@@ -1,0 +1,2 @@
+# Semgrep is large, so CI installs it in its own job. Pinned here so Dependabot can update it.
+semgrep==1.187.0

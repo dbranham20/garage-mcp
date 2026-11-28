@@ -6,6 +6,7 @@ import logging
 import os
 import secrets
 import sys
+from typing import Any
 
 import uvicorn
 from anyio import to_thread
@@ -23,15 +24,21 @@ import keys
 import oauth
 import registrar
 import setup_page
+import storage
 import tesla
 
 log = logging.getLogger("garage-mcp")
-READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True)
 
 
-def create_app(config: settings.Config | None = None, http=None) -> Starlette:
+async def health(_: Request) -> Response:
+    """For Railway's health check. Reveals nothing."""
+    return PlainTextResponse("ok")
+
+
+def create_app(config: settings.Config | None = None, http: Any = None) -> Starlette:
     config = config or settings.load()
-    directory = keys.data_dir()
+    directory = storage.data_dir()
     pem = keys.public_pem(keys.load_or_create(directory))
     client = tesla.TeslaClient(config, directory, http=http)
     provider = oauth.Provider(config.domain, directory)
@@ -39,13 +46,13 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
     sign_in = auth.SignIn(config, client, provider, registration)
 
     # Without a domain there is no sign-in to offer, so don't expose the MCP endpoint at all.
-    protection: dict = {}
+    protection: dict[str, Any] = {}
     if config.domain:
         protection = {
             "auth_server_provider": provider,
             "auth": AuthSettings(
-                issuer_url=f"https://{config.domain}",
-                resource_server_url=f"https://{config.domain}/mcp",
+                issuer_url=f"https://{config.domain}",  # type: ignore[arg-type]  # pydantic parses the string
+                resource_server_url=f"https://{config.domain}/mcp",  # type: ignore[arg-type]  # as above
                 required_scopes=[oauth.SCOPE],
                 client_registration_options=ClientRegistrationOptions(
                     enabled=True, valid_scopes=[oauth.SCOPE], default_scopes=[oauth.SCOPE]
@@ -59,37 +66,35 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
     path = "/mcp" if config.domain else f"/{secrets.token_urlsafe(32)}"
     mcp = FastMCP(
         "garage",
-        host="0.0.0.0",
+        host="0.0.0.0",  # noqa: S104 - Railway routes traffic to the container; OAuth protects /mcp
         streamable_http_path=path,
         stateless_http=True,
         log_level="WARNING",  # INFO logging can include request details
         **protection,
     )
 
-    @mcp.custom_route(keys.PUBLIC_KEY_PATH, methods=["GET"])
     async def public_key(_: Request) -> Response:
         return Response(pem, media_type="application/x-pem-file")
 
-    @mcp.custom_route("/health", methods=["GET"])
-    async def health(_: Request) -> Response:
-        return PlainTextResponse("ok")
-
+    mcp.custom_route(keys.PUBLIC_KEY_PATH, methods=["GET"])(public_key)
+    mcp.custom_route("/health", methods=["GET"])(health)
     mcp.custom_route("/", methods=["GET"])(setup_page.SetupPage(config, client, registration).show)
     mcp.custom_route("/connect", methods=["GET", "POST"])(sign_in.connect)
     mcp.custom_route("/auth/callback", methods=["GET"])(sign_in.callback)
 
-    def read(kind: str, vehicle: str | None) -> dict:
+    def read(kind: str, vehicle: str | None) -> dict[str, Any]:
         found = client.find_vehicle(vehicle)
-        return getattr(fmt, kind)(found, client.snapshot(found, kind))
+        result: dict[str, Any] = getattr(fmt, kind)(found, client.snapshot(found, kind))
+        return result
 
     @mcp.tool(annotations=READ_ONLY)
-    async def list_vehicles() -> dict:
+    async def list_vehicles() -> dict[str, Any]:
         """Vehicles on the connected Tesla account. Does not wake any car."""
         found = await to_thread.run_sync(client.vehicles)
         return {"vehicles": [{"name": v.get("display_name"), "vin": v.get("vin")} for v in found]}
 
     @mcp.tool(annotations=READ_ONLY)
-    async def get_vehicle_status(vehicle: str | None = None) -> dict:
+    async def get_vehicle_status(vehicle: str | None = None) -> dict[str, Any]:
         """Battery, range, charging, odometer, tire pressure, lock state, software and temperatures.
 
         vehicle is a name or VIN, needed only with more than one car. Readings are cached for a few minutes.
@@ -99,7 +104,7 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
         return await to_thread.run_sync(read, "status", vehicle)
 
     @mcp.tool(annotations=READ_ONLY)
-    async def get_vehicle_location(vehicle: str | None = None) -> dict:
+    async def get_vehicle_location(vehicle: str | None = None) -> dict[str, Any]:
         """Where the car is (latitude, longitude, heading, speed). Only call when location is asked for.
 
         A sleeping car is not woken: the last known position is returned with its timestamp.
@@ -121,7 +126,7 @@ if __name__ == "__main__":
     app.state.registration.start()
     uvicorn.run(
         app,
-        host="0.0.0.0",
+        host="0.0.0.0",  # noqa: S104 - see create_app
         port=int(os.environ.get("PORT", "8000")),
         log_level="warning",
         access_log=False,

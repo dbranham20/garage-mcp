@@ -35,12 +35,17 @@ class SetupPage:
     def _steps(self) -> str:
         domain = self.config.domain
         if not domain:
-            return "<p>First give this service a domain: Railway &rarr; Settings &rarr; Networking &rarr; Generate Domain.</p>"
+            return (
+                "<p>First give this service a domain: "
+                "Railway &rarr; Settings &rarr; Networking &rarr; Generate Domain.</p>"
+            )
         has_credentials = bool(self.config.client_id and self.config.client_secret)
         registered = has_credentials and self.registration.registered
         warning = ""
         if self.client.owner() is None and self.config.setup_problems():
-            warning = f"<p class=warn>Fix this in your Railway variables: {escape(self.config.setup_problems()[0])}.</p>"
+            warning = (
+                f"<p class=warn>Fix this in your Railway variables: {escape(self.config.setup_problems()[0])}.</p>"
+            )
         return warning + "".join(
             (
                 _step(
@@ -62,8 +67,8 @@ class SetupPage:
                 ),
                 _step(
                     "3. Register your domain",
-                    "<p>The server does this with Tesla by itself, usually within a minute of step 2. Reload this page to check. If it stays "
-                    "unchecked, the deploy logs say why.</p>",
+                    "<p>The server does this with Tesla by itself, usually within a minute of step 2. "
+                    "Reload this page to check. If it stays unchecked, the deploy logs say why.</p>",
                     registered,
                 ),
                 _step(
