@@ -104,7 +104,7 @@ def test_oversized_authorization_request_is_not_kept(app: App) -> None:
             "response_type": "code",
             "client_id": client_id,
             "redirect_uri": CALLBACK,
-            "state": "s" * 100_000,
+            "state": "s" * 10_000,  # over oauth's 4 KB limit, under the 64 KB body limit that would answer first
             "code_challenge": CHALLENGE,
             "code_challenge_method": "S256",
             "scope": oauth.SCOPE,

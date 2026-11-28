@@ -13,6 +13,10 @@ updates:
     groups:
       python:
         patterns: ["*"]
+    ignore:
+      # MCP 2.x removes what server.py is built on. Upgrade by hand, with the code changes.
+      - dependency-name: mcp
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /

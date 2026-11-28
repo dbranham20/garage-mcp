@@ -23,6 +23,7 @@ import auth
 import config as settings
 import fmt
 import keys
+import limits
 import oauth
 import registrar
 import setup_page
@@ -68,6 +69,7 @@ def create_app(config: settings.Config | None = None, http: Any = None) -> Starl
         # Without a domain there is no sign-in to offer, so there must be no MCP endpoint at all.
         log.warning("MCP endpoint disabled: set TESLA_DOMAIN or generate a Railway domain")
         app = Starlette(routes=[Route(path, handler, methods=methods) for path, handler, methods in routes])
+    app.add_middleware(limits.BodyLimit)
     app.state.registration = registration  # started by the entry point, so tests never call Tesla
     return app
 
