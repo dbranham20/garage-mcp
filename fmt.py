@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 PSI_PER_BAR = 14.5038
@@ -34,7 +34,7 @@ def _fahrenheit(celsius: float | None) -> int | None:
     return None if celsius is None else round(celsius * 9 / 5 + 32)
 
 
-def _header(vehicle: dict, snapshot: dict) -> dict:
+def _header(vehicle: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
     fetched = snapshot.get("fetched_at")
     note = NOTES.get(snapshot["source"])
     wait = snapshot.get("retry_after_seconds")
@@ -43,13 +43,13 @@ def _header(vehicle: dict, snapshot: dict) -> dict:
     return {
         "vehicle": vehicle.get("display_name") or "Vehicle",
         "source": snapshot["source"],
-        "as_of_utc": datetime.fromtimestamp(fetched, timezone.utc).isoformat(timespec="seconds") if fetched else None,
+        "as_of_utc": datetime.fromtimestamp(fetched, UTC).isoformat(timespec="seconds") if fetched else None,
         "note": note,
         "retry_after_seconds": wait,
     }
 
 
-def status(vehicle: dict, snapshot: dict) -> dict:
+def status(vehicle: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
     data = snapshot.get("data") or {}
     charge = data.get("charge_state") or {}
     state = data.get("vehicle_state") or {}
@@ -63,7 +63,7 @@ def status(vehicle: dict, snapshot: dict) -> dict:
             ("rear_right", "tpms_pressure_rr"),
         )
     }
-    return _drop_empty(
+    out: dict[str, Any] = _drop_empty(
         {
             **_header(vehicle, snapshot),
             "battery": {
@@ -85,9 +85,10 @@ def status(vehicle: dict, snapshot: dict) -> dict:
             },
         }
     )
+    return out
 
 
-def location(vehicle: dict, snapshot: dict) -> dict:
+def location(vehicle: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
     drive = (snapshot.get("data") or {}).get("drive_state") or {}
     result = {
         **_header(vehicle, snapshot),
@@ -98,4 +99,5 @@ def location(vehicle: dict, snapshot: dict) -> dict:
     }
     if snapshot.get("data") and drive.get("latitude") is None:
         result["note"] = "Tesla did not share a location. Check that the vehicle location scope was granted."
-    return _drop_empty(result)
+    cleaned: dict[str, Any] = _drop_empty(result)
+    return cleaned

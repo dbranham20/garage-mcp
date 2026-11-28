@@ -12,19 +12,6 @@ PUBLIC_KEY_PATH = "/.well-known/appspecific/com.tesla.3p.public-key.pem"
 PRIVATE_KEY_FILE = "private-key.pem"
 
 
-def data_dir() -> Path:
-    """Where the private key lives. It has to survive redeploys, so Railway needs a volume."""
-    explicit = os.environ.get("DATA_DIR") or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")
-    if explicit:
-        return Path(explicit)
-    if os.environ.get("RAILWAY_ENVIRONMENT_ID"):
-        raise RuntimeError(
-            "No volume attached. Add a Railway volume to this service (mount path /data), "
-            "otherwise the key would change on every deploy and break your Tesla registration."
-        )
-    return Path(".data")
-
-
 def load_or_create(directory: Path) -> ec.EllipticCurvePrivateKey:
     """Read the stored private key, creating it (prime256v1, owner-only permissions) on first run."""
     path = directory / PRIVATE_KEY_FILE
@@ -46,14 +33,10 @@ def load_or_create(directory: Path) -> ec.EllipticCurvePrivateKey:
 
 
 def public_pem(key: ec.EllipticCurvePrivateKey) -> bytes:
-    return key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
+    return key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
 
 
 def public_point_hex(pem: bytes) -> str:
     """Uncompressed point (04...) in hex, for comparing with what Tesla reports back."""
     key = serialization.load_pem_public_key(pem)
-    return key.public_bytes(
-        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
-    ).hex()
+    return key.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint).hex()

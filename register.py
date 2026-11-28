@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
+from typing import Any
 
 import requests
 
@@ -35,10 +37,11 @@ def clean_domain(value: str) -> str:
     return host
 
 
-def _check(response: requests.Response, step: str) -> dict:
+def _check(response: Any, step: str) -> dict[str, Any]:
     if not response.ok:
         raise RegistrationError(f"{step} failed: HTTP {response.status_code} {response.text[:500]}")
-    return response.json()
+    body: dict[str, Any] = response.json()
+    return body
 
 
 def register(
@@ -46,9 +49,9 @@ def register(
     client_id: str,
     client_secret: str,
     api: str = DEFAULT_API,
-    http=requests,
+    http: Any = requests,
     expected_pem: bytes | None = None,
-    report=print,
+    report: Callable[[str], None] = print,
 ) -> None:
     """Raises RegistrationError unless Tesla ends up holding the key served on the domain."""
     url = f"https://{domain}{keys.PUBLIC_KEY_PATH}"
@@ -106,7 +109,7 @@ def main(argv: list[str]) -> int:
     client_id = os.environ.get("TESLA_CLIENT_ID", "").strip()
     client_secret = os.environ.get("TESLA_CLIENT_SECRET", "").strip()
     if not (domain and client_id and client_secret):
-        print(__doc__)
+        print(__doc__)  # noqa: T201 - command-line script
         return 2
     try:
         register(
@@ -116,7 +119,7 @@ def main(argv: list[str]) -> int:
             os.environ.get("TESLA_API_BASE", DEFAULT_API).rstrip("/"),
         )
     except (RegistrationError, requests.RequestException) as exc:
-        print(exc, file=sys.stderr)
+        print(exc, file=sys.stderr)  # noqa: T201 - command-line script
         return 1
     return 0
 

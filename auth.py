@@ -5,7 +5,9 @@ from __future__ import annotations
 import hmac
 import secrets
 import time
+from collections.abc import Callable
 from html import escape
+from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from starlette.concurrency import run_in_threadpool
@@ -55,13 +57,13 @@ class SignIn:
         client: tesla.TeslaClient,
         provider: oauth.Provider,
         registration: registrar.Registrar,
-        clock=time.time,
+        clock: Callable[[], float] = time.time,
     ):
         self.config, self.client, self.provider, self.clock = config, client, provider, clock
         self.registration = registration
-        self.states: dict[str, dict] = {}  # sign-ins currently over at Tesla
+        self.states: dict[str, dict[str, Any]] = {}  # sign-ins currently over at Tesla
 
-    def _consent(self, request_id: str, waiting: dict, status: int = 200, error: str = "") -> Response:
+    def _consent(self, request_id: str, waiting: dict[str, Any], status: int = 200, error: str = "") -> Response:
         target = urlsplit(str(waiting["params"].redirect_uri))
         local = target.hostname in ("localhost", "127.0.0.1")
         warning = (
@@ -153,6 +155,8 @@ class SignIn:
         code = request.query_params.get("code", "")
         if not code:
             target = self.provider.deny(saved["request"])
+            if not target:
+                return page("This request has expired. Start connecting again from Claude.", 400)
             return RedirectResponse(target, status_code=303, headers=HEADERS)
         try:
             owner_changed = await run_in_threadpool(self.client.sign_in, code, saved["may_claim"])

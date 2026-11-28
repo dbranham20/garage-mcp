@@ -1,0 +1,107 @@
+# Free checks that run on every pull request and every push to main. Make all four jobs required
+# (Settings -> Rules -> Rulesets -> Require status checks) so nothing merges until they pass.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 9 * * 1" # Mondays: catches newly published advisories in code that hasn't changed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, types and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Lint, including Bandit security rules
+        run: ruff check . --output-format github
+      - name: Formatting
+        run: ruff format --check .
+      - name: Type check
+        run: mypy
+      - name: Tests (fail under 90% coverage)
+        run: python -m pytest
+      - name: Known vulnerabilities in dependencies
+        run: pip-audit -r requirements-dev.txt --progress-spinner off
+
+  semgrep:
+    name: Semgrep
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements-scan.txt
+      - run: pip install -r requirements-scan.txt
+      - name: Scan with Semgrep's free Python and OWASP rules
+        run: semgrep scan --config p/python --config p/owasp-top-ten --error --metrics off
+
+  secrets:
+    name: Leaked secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan every commit, not just the latest: a deleted secret is still leaked
+          persist-credentials: false
+      - name: Install gitleaks and verify its checksum
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfLO "$base/$file"
+          curl -sSfL "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt" | grep " $file\$" | sha256sum --check --strict
+          tar -xzf "$file" gitleaks
+      - name: Scan the full history
+        run: ./gitleaks git --redact --verbose --exit-code 1 .
+
+  security-files:
+    name: Security-sensitive files
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Flag changes that need a human review
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE_SHA"...HEAD | grep -E -f .github/security-files.txt || true)
+          if [ -n "$changed" ]; then
+            {
+              echo "## These security-sensitive files changed. Review them yourself before merging:"
+              echo "$changed" | sed 's/^/- `/; s/$/`/'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "$changed" | while read -r f; do echo "::warning file=$f::Security-sensitive file changed; review before merging"; done
+          else
+            echo "No security-sensitive files changed." >> "$GITHUB_STEP_SUMMARY"
+          fi

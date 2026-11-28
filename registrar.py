@@ -10,6 +10,9 @@ import hashlib
 import logging
 import threading
 import time
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any
 
 import requests
 
@@ -23,7 +26,9 @@ MANUAL_RETRY_SECONDS = 60
 
 
 class Registrar:
-    def __init__(self, config: Config, directory, pem: bytes, http=requests, clock=time.time):
+    def __init__(
+        self, config: Config, directory: Path, pem: bytes, http: Any = requests, clock: Callable[[], float] = time.time
+    ):
         self.config, self.pem, self.http, self.clock = config, pem, http, clock
         self.file = directory / storage.REGISTRATION_FILE
         self.error = ""
@@ -70,7 +75,7 @@ class Registrar:
         finally:
             self._running.release()
 
-    def run(self, delays=RETRY_DELAYS, sleep=time.sleep) -> None:
+    def run(self, delays: Iterable[float] = RETRY_DELAYS, sleep: Callable[[float], None] = time.sleep) -> None:
         if self.config.domain:
             log.info("Setup steps: https://%s/", self.config.domain)
         if not self.configured:

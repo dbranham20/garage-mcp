@@ -11,6 +11,19 @@ from typing import Any
 REGISTRATION_FILE = "registration.json"  # present once Tesla has accepted this domain
 
 
+def data_dir() -> Path:
+    """Where the private key, tokens and OAuth state live. They must survive redeploys, so Railway needs a volume."""
+    explicit = os.environ.get("DATA_DIR") or os.environ.get("RAILWAY_VOLUME_MOUNT_PATH")
+    if explicit:
+        return Path(explicit)
+    if os.environ.get("RAILWAY_ENVIRONMENT_ID"):
+        raise RuntimeError(
+            "No volume attached. Add a Railway volume to this service (mount path /data), "
+            "otherwise the key would change on every deploy and break your Tesla registration."
+        )
+    return Path(".data")
+
+
 def read_json(path: Path) -> Any | None:
     try:
         return json.loads(path.read_text())
