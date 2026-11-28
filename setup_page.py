@@ -44,7 +44,7 @@ class SetupPage:
         return warning + "".join(
             (
                 _step(
-                    "1. Create a Tesla developer app",
+                    "1. Create a developer app",
                     '<p>At <a href="https://developer.tesla.com">developer.tesla.com</a>. You need a verified email, '
                     "multi-factor authentication and a payment method.</p><ul>"
                     "<li>Name: anything <strong>without</strong> the word &ldquo;Tesla&rdquo; or a model name</li>"
@@ -61,8 +61,8 @@ class SetupPage:
                     has_credentials,
                 ),
                 _step(
-                    "3. Register with Tesla",
-                    "<p>Automatic, usually within a minute of step 2. Reload this page to check. If it stays "
+                    "3. Register your domain",
+                    "<p>The server does this with Tesla by itself, usually within a minute of step 2. Reload this page to check. If it stays "
                     "unchecked, the deploy logs say why.</p>",
                     registered,
                 ),
