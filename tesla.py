@@ -167,6 +167,8 @@ class TeslaClient:
         if response.status_code == 408:
             raise VehicleAsleep("The car is asleep or offline.")
         if not response.ok:
+            if response.status_code == 412:  # forget our record so the next start registers again
+                (self.directory / storage.REGISTRATION_FILE).unlink(missing_ok=True)
             raise TeslaError(_explain(response))
         return response.json().get("response")
 
@@ -246,7 +248,7 @@ def _explain(response: Any) -> str:
         401: "Tesla rejected the sign-in. Connect your account again, and check remote access is on in the car.",
         402: "Tesla requires payment. Check billing on developer.tesla.com.",
         403: "Not permitted. Check that the required scope was granted.",
-        412: "This app isn't registered in this region. Run register.py.",
+        412: "This app isn't registered with Tesla in this region. Redeploy to register again, then check the deploy logs.",
         421: "Wrong region. Set TESLA_API_BASE to your region's Fleet API URL.",
         429: f"Rate or billing limit reached. Retry after: {response.headers.get('Retry-After', 'unknown')}.",
     }.get(status, "Tesla returned an error.")

@@ -21,16 +21,7 @@ At https://developer.tesla.com (your account needs a verified email and multi-fa
 - Scopes: Vehicle Information, and Vehicle Location if you want the location tool
 - Add a payment method
 
-## 3. Register your domain
-From your own computer, with your app's credentials:
-
-    pip install -r requirements.txt
-    export TESLA_CLIENT_ID=...  TESLA_CLIENT_SECRET=...
-    python register.py <your-domain>
-
-The default region is North America. Set `TESLA_API_BASE` for another region.
-
-## 4. Add variables in Railway
+## 3. Add variables in Railway
 
 | Variable | Value |
 |---|---|
@@ -42,7 +33,12 @@ The default region is North America. Set `TESLA_API_BASE` for another region.
 
 Generate the secret with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-## 5. Connect
+Saving the variables redeploys the service, which then **registers your domain with Tesla automatically**.
+Look for `Verified: Tesla holds the same public key` in the deploy logs. If it fails, the log says why. The
+server retries a few times; to try again, redeploy or reconnect from Claude. The default region is North
+America. To register by hand for troubleshooting, run `python register.py <your-domain>`.
+
+## 4. Connect
 1. In Claude: Settings -> Connectors -> Add custom connector, URL `https://<your-domain>/mcp`
 2. Click Connect. Enter your `SETUP_SECRET` (first time only) and sign in to Tesla.
 

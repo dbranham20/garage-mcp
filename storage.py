@@ -8,6 +8,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+REGISTRATION_FILE = "registration.json"  # present once Tesla has accepted this domain
+
 
 def read_json(path: Path) -> Any | None:
     try:

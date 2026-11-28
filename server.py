@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import secrets
+import sys
 
 import uvicorn
 from anyio import to_thread
@@ -20,6 +21,7 @@ import config as settings
 import fmt
 import keys
 import oauth
+import registrar
 import tesla
 
 log = logging.getLogger("tesla-mcp")
@@ -32,7 +34,8 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
     pem = keys.public_pem(keys.load_or_create(directory))
     client = tesla.TeslaClient(config, directory, http=http)
     provider = oauth.Provider(config.domain, directory)
-    sign_in = auth.SignIn(config, client, provider)
+    registration = registrar.Registrar(config, directory, pem)
+    sign_in = auth.SignIn(config, client, provider, registration)
 
     # Without a domain there is no sign-in to offer, so don't expose the MCP endpoint at all.
     protection: dict = {}
@@ -102,14 +105,20 @@ def create_app(config: settings.Config | None = None, http=None) -> Starlette:
         """
         return await to_thread.run_sync(read, "location", vehicle)
 
-    return mcp.streamable_http_app()
+    app = mcp.streamable_http_app()
+    app.state.registration = registration  # started by the entry point, so tests never call Tesla
+    return app
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.WARNING)
+    # stdout, because Railway shows everything on stderr as an error.
+    logging.basicConfig(level=logging.WARNING, stream=sys.stdout, format="%(levelname)s %(message)s")
+    logging.getLogger("tesla-mcp").setLevel(logging.INFO)
     # No access log: request paths contain one-time sign-in codes.
+    app = create_app()
+    app.state.registration.start()
     uvicorn.run(
-        create_app(),
+        app,
         host="0.0.0.0",
         port=int(os.environ.get("PORT", "8000")),
         log_level="warning",

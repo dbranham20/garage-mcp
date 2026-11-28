@@ -7,6 +7,7 @@ from starlette.testclient import TestClient
 
 import keys
 import oauth
+import registrar
 import server
 from test_tesla import SETUP, FakeTesla, make_config
 
@@ -19,6 +20,7 @@ CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest())
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(registrar.Registrar, "retry_if_stale", lambda self: None)
     fake = FakeTesla()
     with TestClient(server.create_app(make_config(), http=fake), base_url=BASE, follow_redirects=False) as browser:
         yield browser, fake, tmp_path
@@ -261,3 +263,10 @@ def test_without_setup_secret_an_unclaimed_server_stays_closed(tmp_path, monkeyp
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     with TestClient(server.create_app(make_config(setup_secret="")), base_url=BASE) as browser:
         assert browser.get("/connect", params={"request": "x"}).status_code == 503
+
+
+def test_connect_page_warns_until_registered(app):
+    browser, _, _ = app
+    client_id = register(browser).json()["client_id"]
+    page = browser.get("/connect", params={"request": authorize(browser, client_id)})
+    assert "registered with Tesla yet" in page.text and "client-secret" not in page.text
