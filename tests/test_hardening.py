@@ -21,6 +21,7 @@ from conftest import (
     BASE,
     CALLBACK,
     CHALLENGE,
+    SETUP,
     App,
     Reply,
     authorize,
@@ -50,8 +51,8 @@ def test_replaying_the_form_keeps_one_sign_in(app: App) -> None:
     connect(browser)
     client_id = register_client(browser).json()["client_id"]
     request_id = authorize(browser, client_id)
-    first = consent(browser, request_id, None)
-    data = {"request": request_id, "form_token": browser.cookies.get("connect_form") or ""}
+    first = consent(browser, request_id)
+    data = {"request": request_id, "form_token": browser.cookies.get("connect_form") or "", "setup_code": SETUP}
     for _ in range(50):
         latest = browser.post("/connect", data=data)
     assert len(sign_in_states(browser)) == 1

@@ -1,7 +1,8 @@
 """OAuth for the Claude connection, with Tesla as the proof of identity.
 
-Claude registers itself, sends the user to /connect, and the user signs in to Tesla. The first Tesla
-account to connect (using SETUP_SECRET) owns the server; after that only that account is accepted.
+Claude registers itself and sends the user to /connect, where every new connection takes SETUP_SECRET
+and a Tesla sign-in. The first Tesla account to connect owns the server; after that only that account is
+accepted, unless the user explicitly switches accounts.
 """
 
 from __future__ import annotations

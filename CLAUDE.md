@@ -28,9 +28,10 @@ CI also runs Semgrep and gitleaks. A change is done only when CI is green.
   saying why it is safe. Never use them to hide a security finding.
 - Add a tool or code path that changes anything: no vehicle commands, no `wake_up`, no writes to the Tesla
   account. `tesla.py` must contain no call to a command or wake endpoint. Tools read data and nothing else.
-- Remove or weaken either sign-in check in `auth.py`: `SETUP_SECRET` to claim the server or switch owner,
-  and a Tesla sign-in as the owning account on every connection. Never make any route other than `/`,
-  `/health`, the public key, `/connect`, `/auth/callback` and the OAuth endpoints reachable without a token.
+- Remove or weaken either sign-in check in `auth.py`: `SETUP_SECRET` on every new connection, and a Tesla
+  sign-in as the owning account (the owner changes only when the user also ticks the switch box). Never make
+  any route other than `/`, `/health`, the public key, `/connect`, `/auth/callback` and the OAuth endpoints
+  reachable without a token.
 - Allow new OAuth redirect addresses in `oauth.redirect_allowed`.
 - Store Claude's tokens in plain text. OAuth tokens are stored only as SHA-256 hashes.
 - Overwrite, regenerate or serve the private key. `keys.load_or_create` must keep `O_EXCL` and mode 0600.

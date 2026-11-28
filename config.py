@@ -37,7 +37,7 @@ class Config:
         return problems
 
     def setup_problems(self) -> list[str]:
-        """Only matters until a Tesla account has claimed the server."""
+        """Without a usable setup code, no new connection can be made."""
         if _SECRET.fullmatch(self.setup_secret):
             return []
         return ["SETUP_SECRET must be at least 32 characters of A-Z a-z 0-9 _ -"]

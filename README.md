@@ -26,9 +26,10 @@ with or endorsed by Tesla.
 4. In Railway, open the service's **Variables**, set `TESLA_CLIENT_ID` and `TESLA_CLIENT_SECRET`, and deploy
    the change. The server then registers your domain with Tesla by itself.
 5. In Claude: Settings -> Connectors -> Add custom connector, URL `https://<your-domain>/mcp`
-6. Click Connect. Enter your `SETUP_SECRET` (from the Railway variables, first time only) and sign in to Tesla.
+6. Click Connect. Enter your `SETUP_SECRET` (from the Railway variables) and sign in to Tesla.
 
-The first Tesla account to connect owns the server. Later connections must sign in with that same account,
+You need both every time you add or reconnect the connector, not each time you use it. The first Tesla
+account to connect owns the server. A new connection takes the setup code and a sign-in to that same account,
 so a stranger who finds your URL can't get in.
 
 ## Variables
@@ -74,8 +75,12 @@ it resets on redeploy. Railway hosting is billed separately.
 ## Security
 - Claude connects with OAuth. Access tokens last an hour, refresh tokens rotate, and only their hashes are
   stored. Only Claude's callback address and Claude Code's localhost callback can receive access.
+- Every new connection needs `SETUP_SECRET` and a Tesla sign-in, so being tricked into clicking through
+  someone else's sign-in link isn't enough to share your car. Never enter the code on a page you didn't open
+  from your own connector setup.
 - The setup page at `/` is public. It shows your URLs and setup progress, never secrets or vehicle data.
-- To switch Tesla accounts, enter `SETUP_SECRET` on the connect page. This ends existing connections.
+- To switch Tesla accounts, tick **Switch to a different Tesla account** on the connect page. This ends
+  existing connections.
 - To disconnect everything but keep the server, remove the app's access in your Tesla account and delete
   `tokens.json`, `oauth.json`, `owner.json` and `snapshot-*.json` from the volume.
 

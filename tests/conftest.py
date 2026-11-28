@@ -181,12 +181,14 @@ def authorize(browser: TestClient, client_id: str, redirect: str = CALLBACK) -> 
     return query(reply.headers["location"])["request"]
 
 
-def consent(browser: TestClient, request_id: str, code: str | None = SETUP) -> Response:
+def consent(browser: TestClient, request_id: str, code: str | None = SETUP, switch: bool = False) -> Response:
     page = browser.get("/connect", params={"request": request_id})
     assert page.status_code == 200
     data = {"request": request_id, "form_token": browser.cookies.get("connect_form") or ""}
     if code is not None:
         data["setup_code"] = code
+    if switch:
+        data["switch_account"] = "yes"
     return browser.post("/connect", data=data)
 
 
@@ -213,10 +215,10 @@ def refresh(browser: TestClient, client_id: str, token: str) -> Response:
     return browser.post("/token", data={"grant_type": "refresh_token", "client_id": client_id, "refresh_token": token})
 
 
-def connect(browser: TestClient, code: str | None = SETUP) -> tuple[str, str]:
+def connect(browser: TestClient, switch: bool = False) -> tuple[str, str]:
     """Run the whole connection as Claude would. Returns (client_id, authorization code)."""
     client_id = register_client(browser).json()["client_id"]
-    back = tesla_returns(browser, consent(browser, authorize(browser, client_id), code))
+    back = tesla_returns(browser, consent(browser, authorize(browser, client_id), switch=switch))
     assert back.status_code == 303, back.text
     returned = query(back.headers["location"])
     assert back.headers["location"].startswith(CALLBACK) and returned["state"] == "claude-state"

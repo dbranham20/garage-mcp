@@ -57,6 +57,12 @@ def test_weak_setup_secret_is_flagged(visit: Visit) -> None:
     assert "short<" not in visit(setup_secret="short").text
 
 
+def test_weak_setup_secret_is_flagged_on_a_claimed_server(visit: Visit, tmp_path: Path) -> None:
+    (tmp_path / "owner.json").write_text('{"sub": "owner-1"}')
+    text = visit(setup_secret="short").text
+    assert "SETUP_SECRET must be" in text and "owner-1" not in text
+
+
 def test_name_does_not_use_the_trademark(visit: Visit) -> None:
     text = visit().text
     assert "<title>Garage MCP</title>" in text and "<h1>Garage MCP</h1>" in text
