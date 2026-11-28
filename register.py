@@ -1,9 +1,11 @@
-"""Register your domain with Tesla's Fleet API. Run once, from your own computer.
+"""Register your domain with Tesla's Fleet API.
+
+The server does this by itself on startup (see registrar.py). Run it by hand only to troubleshoot:
 
     export TESLA_CLIENT_ID=...  TESLA_CLIENT_SECRET=...
     python register.py your-app.up.railway.app
 
-The client secret is only sent to Tesla's token endpoint. Nothing is written to disk.
+The client secret is only sent to Tesla's token endpoint. Run by hand, nothing is written to disk.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import keys
 
 AUTH_URL = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
 DEFAULT_API = "https://fleet-api.prd.na.vn.cloud.tesla.com"
-SCOPES = "openid vehicle_device_data vehicle_location"
+SCOPES = "openid vehicle_device_data"  # registering needs no more than this
 TIMEOUT = 30
 
 
@@ -39,7 +41,16 @@ def _check(response: requests.Response, step: str) -> dict:
     return response.json()
 
 
-def register(domain: str, client_id: str, client_secret: str, api: str = DEFAULT_API, http=requests) -> None:
+def register(
+    domain: str,
+    client_id: str,
+    client_secret: str,
+    api: str = DEFAULT_API,
+    http=requests,
+    expected_pem: bytes | None = None,
+    report=print,
+) -> None:
+    """Raises RegistrationError unless Tesla ends up holding the key served on the domain."""
     url = f"https://{domain}{keys.PUBLIC_KEY_PATH}"
     served = http.get(url, timeout=TIMEOUT, allow_redirects=False)
     if served.status_code != 200:
@@ -48,7 +59,9 @@ def register(domain: str, client_id: str, client_secret: str, api: str = DEFAULT
         expected = keys.public_point_hex(served.content)
     except ValueError as exc:
         raise RegistrationError(f"{url} did not return a PEM public key") from exc
-    print(f"1/3 Public key is reachable at {url}")
+    if expected_pem and expected != keys.public_point_hex(expected_pem):
+        raise RegistrationError(f"{url} serves a different key. Does the domain point at this server?")
+    report(f"1/3 Public key is reachable at {url}")
 
     token = _check(
         http.post(
@@ -65,13 +78,13 @@ def register(domain: str, client_id: str, client_secret: str, api: str = DEFAULT
         "Partner token request",
     )["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
-    print("2/3 Got a partner token")
+    report("2/3 Got a partner token")
 
     _check(
         http.post(f"{api}/api/1/partner_accounts", json={"domain": domain}, headers=headers, timeout=TIMEOUT),
         "Domain registration",
     )
-    print(f"3/3 Tesla accepted the registration for {domain}")
+    report(f"3/3 Tesla accepted the registration for {domain}")
 
     body = _check(
         http.get(
@@ -83,10 +96,9 @@ def register(domain: str, client_id: str, client_secret: str, api: str = DEFAULT
         "Verification",
     )
     reported = str((body.get("response") or {}).get("public_key", "")).lower()
-    if reported == expected:
-        print("Verified: Tesla holds the same public key your server is serving.")
-    else:
-        print(f"Registered, but the key Tesla reports could not be matched. Response: {body}")
+    if reported != expected:
+        raise RegistrationError(f"Registered, but the key Tesla reports does not match. Response: {body}")
+    report("Verified: Tesla holds the same public key your server is serving.")
 
 
 def main(argv: list[str]) -> int:

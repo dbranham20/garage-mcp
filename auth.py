@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 import oauth
+import registrar
 import tesla
 from config import Config
 
@@ -46,8 +47,16 @@ def _cookie(response: Response, name: str, value: str, path: str) -> None:
 
 
 class SignIn:
-    def __init__(self, config: Config, client: tesla.TeslaClient, provider: oauth.Provider, clock=time.time):
+    def __init__(
+        self,
+        config: Config,
+        client: tesla.TeslaClient,
+        provider: oauth.Provider,
+        registration: registrar.Registrar,
+        clock=time.time,
+    ):
         self.config, self.client, self.provider, self.clock = config, client, provider, clock
+        self.registration = registration
         self.states: dict[str, dict] = {}  # sign-ins currently over at Tesla
 
     def _consent(self, request_id: str, waiting: dict, status: int = 200, error: str = "") -> Response:
@@ -74,6 +83,13 @@ class SignIn:
             f'<input type="hidden" name="form_token" value="{form_token}">'
             f'{code}<button type="submit">Continue to Tesla</button></form>'
         )
+        if not self.registration.registered:
+            self.registration.retry_if_stale()
+            # Details stay in the deploy logs; this page is reachable by anyone.
+            extra = (
+                "<p><strong>This server isn't registered with Tesla yet</strong>, so reading your car may fail. "
+                "Check the deploy logs, then reload this page.</p>"
+            ) + extra
         response = page(f"{waiting['client_name']} wants to read your Tesla's data.", status, extra)
         _cookie(response, FORM_COOKIE, form_token, "/connect")
         return response
