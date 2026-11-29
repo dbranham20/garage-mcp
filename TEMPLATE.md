@@ -9,7 +9,7 @@ API. It never wakes the car or sends commands. Independent project, not affiliat
 The template runs one small Python service with a volume for your keys and tokens, and a public domain.
 `SETUP_SECRET` is generated for you. After deploying, open your domain: a setup page gives you the exact
 values to paste into a Tesla developer app. Add that app's client ID and secret to the service variables, and
-the server registers itself with Tesla. Then add `https://<your-domain>/mcp` as a custom connector in Claude,
+the server registers itself with Tesla. Then add `https://YOUR-DOMAIN/mcp` as a custom connector in Claude,
 enter your `SETUP_SECRET` and sign in. You need a Tesla developer account with a payment method. Tesla bills API requests to you, after
 a monthly discount, separately from Railway.
 

@@ -78,6 +78,8 @@ it resets on redeploy. Railway hosting is billed separately.
 - Every new connection needs `SETUP_SECRET` and a Tesla sign-in, so being tricked into clicking through
   someone else's sign-in link isn't enough to share your car. Never enter the code on a page you didn't open
   from your own connector setup.
+- Request bodies over 64 KB are refused before they're read, except on `/mcp`, which has the MCP library's
+  own 4 MB limit.
 - The setup page at `/` is public. It shows your URLs and setup progress, never secrets or vehicle data.
 - To switch Tesla accounts, tick **Switch to a different Tesla account** on the connect page. This ends
   existing connections.

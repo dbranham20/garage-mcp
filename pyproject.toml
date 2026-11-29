@@ -24,7 +24,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["auth", "config", "fmt", "keys", "oauth", "register", "registrar", "server", "setup_page", "storage", "tesla", "test_app", "test_tesla", "conftest"]
+known-first-party = ["auth", "config", "fmt", "keys", "limits", "oauth", "register", "registrar", "server", "setup_page", "storage", "tesla", "test_app", "test_tesla", "conftest"]
 
 [tool.ruff.lint.per-file-ignores]
 # Tests may use assert and fake credentials.
