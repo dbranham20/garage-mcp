@@ -17,6 +17,7 @@ def load_or_create(directory: Path) -> ec.EllipticCurvePrivateKey:
     path = directory / PRIVATE_KEY_FILE
     if not path.exists():
         directory.mkdir(parents=True, exist_ok=True)
+        # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size # Tesla: P-256 only
         pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.PKCS8,
